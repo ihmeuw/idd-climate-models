@@ -38,13 +38,10 @@ def read_custom_tracks(
     """
     start_year = batch_year.split("_")[0]
     end_year = batch_year.split("_")[1] 
-    if draw == 0:
-        file_name = f"tracks_{basin}_{model}_{scenario}_{variant}_{start_year}01_{end_year}12.nc"
-    else:
-        draw = draw - 1
-        file_name = f"tracks_{basin}_{model}_{scenario}_{variant}_{batch_year}_e{draw}.nc"
+    draw_text = f'_e{draw - 1}' if draw > 0 else ''
+    track_file = f'tracks_{basin}_{model}_{scenario}_{variant}_{start_year}01_{end_year}12{draw_text}.nc'
 
-    file_path = root_path / model / variant / scenario / batch_year / basin / file_name
+    file_path = root_path / model / variant / scenario / batch_year / basin / track_file
 
     ds_custom = xr.open_dataset(file_path)
 
