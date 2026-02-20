@@ -1,4 +1,4 @@
-from climada.hazard import TCTracks, TropCyclone, Centroids # type: ignore
+from climada.hazard import TCTracks, TropCyclone, Centroids
 import xarray as xr  # type: ignore
 import numpy as np # type: ignore
 import re
@@ -15,6 +15,7 @@ def read_custom_tracks(
     batch_year: str,
     basin: str,
     draw: int,
+    year: int = None,
 ) -> TCTracks:
     """
     Read tc risk model outputs for CLIMADA processing.
@@ -29,13 +30,16 @@ def read_custom_tracks(
 
     ds_custom = xr.open_dataset(file_path)
 
+    if year is not None:
+        ds_custom = ds_custom.sel(n_trk=np.where(ds_custom["tc_years"].values == year)[0])
+
     return ds_custom
 
 def prepare_minimal_tctracks_from_custom(ds_custom):
     """
     Convert custom synthetic tracks with time in seconds and per-track
     year/month info into a TCTracks object compatible with
-    TropCyclone.from_tracks().
+    TropCyclone.from_tracks(), preserving year-track association.
     """
 
     storms = []
@@ -48,100 +52,103 @@ def prepare_minimal_tctracks_from_custom(ds_custom):
     else:
         dt_hours = 1.0
 
-    # Prepare container for datetime arrays
-    tracks_time = []
+    # Identify all unique years in the dataset
+    years = np.unique(ds_custom["tc_years"].values)
 
-    # ----------------------------------------------------
-    # First loop: compute datetime arrays
-    # ----------------------------------------------------
-    for i in range(n_trk):
+    for year in years:
+        # Select only tracks for this year
+        year_idx = np.where(ds_custom["tc_years"].values == year)[0]
 
-        start_year = int(ds_custom["tc_years"][i].item())
-        start_month = int(ds_custom["tc_month"][i].item())
+        # Prepare container for datetime arrays per year
+        tracks_time = []
 
-        start_date = np.datetime64(f"{start_year:04d}-{start_month:02d}-01T00:00", "s")
+        # First loop: compute datetime arrays for this year's tracks
+        for i in year_idx:
+            start_year = int(ds_custom["tc_years"][i].item())
+            start_month = int(ds_custom["tc_month"][i].item())
 
-        if raw_time.ndim == 2:
-            time_seconds = raw_time[i].astype("timedelta64[s]")
-        else:
-            time_seconds = raw_time.astype("timedelta64[s]")
+            start_date = np.datetime64(f"{start_year:04d}-{start_month:02d}-01T00:00", "s")
 
-        time_dt = start_date + time_seconds
-        time_dt = time_dt.astype("datetime64[h]")
+            if raw_time.ndim == 2:
+                time_seconds = raw_time[i].astype("timedelta64[s]")
+            else:
+                time_seconds = raw_time.astype("timedelta64[s]")
 
-        tracks_time.append(time_dt)
+            time_dt = start_date + time_seconds
+            time_dt = time_dt.astype("datetime64[h]")
+            tracks_time.append(time_dt)
 
-    # ----------------------------------------------------
-    # Second loop: build each storm dataset
-    # ----------------------------------------------------
-    for i in range(n_trk):
+        # Second loop: build each storm dataset for this year
+        for idx, i in enumerate(year_idx):
+            lon = ds_custom["lon_trks"][i].values
+            lat = ds_custom["lat_trks"][i].values
+            vmax = ds_custom["vmax_trks"][i].values
 
-        lon = ds_custom["lon_trks"][i].values
-        lat = ds_custom["lat_trks"][i].values
-        vmax = ds_custom["vmax_trks"][i].values
+            cp = ds_custom["m_trks"][i].values # needs changes will be in tc_risk eventually
+            env = cp + 20.0 # needs changes - will be in tc_risk eventually
 
-        
-        cp = ds_custom["m_trks"][i].values
-        env = cp + 20.0
+            time_dt = tracks_time[idx]
 
-        time_dt = tracks_time[i]
+            # Trim NaNs
+            valid_idx = np.isfinite(lon) & np.isfinite(lat)
+            lon = lon[valid_idx]
+            lat = lat[valid_idx]
+            vmax = vmax[valid_idx]
+            cp = cp[valid_idx]
+            env = env[valid_idx]
+            time_dt = time_dt[valid_idx]
+            n_time = len(lon)
 
-        # Trim NaNs
-        valid_idx = np.isfinite(lon) & np.isfinite(lat)
-        lon = lon[valid_idx]
-        lat = lat[valid_idx]
-        vmax = vmax[valid_idx]
+            if n_time == 0:
+                continue  # skip empty storms safely
 
-        # Needs changes
-        cp = cp[valid_idx]
-        env = env[valid_idx]
+            lon = ((lon + 180) % 360) - 180
+            lat = np.clip(lat, -90, 90)
 
+            vmax_max = vmax.max().item() 
+            category = (
+                0 if vmax_max < 33 else
+                1 if vmax_max < 43 else
+                2 if vmax_max < 50 else
+                3 if vmax_max < 58 else
+                4 if vmax_max < 70 else
+                5
+            ) # will not need category
 
-        time_dt = time_dt[valid_idx]
-        n_time = len(lon)
+            start_date_iso = time_dt[0].astype("datetime64[D]").item().isoformat()
+            end_date_iso = time_dt[-1].astype("datetime64[D]").item().isoformat()
+            storm_name = f"{start_date_iso}_{end_date_iso}"
+            storm_basin = np.unique(ds_custom["tc_basins"][i].values)[0]
 
-        if n_time == 0:
-            continue  # skip empty storms safely
+            ds = xr.Dataset(
+                coords={"time": time_dt},
+                data_vars={
+                    "lon": (("time",), lon),
+                    "lat": (("time",), lat),
+                    "max_sustained_wind": (("time",), vmax),
+                    "central_pressure": (("time",), cp),
+                    "environmental_pressure": (("time",), env),
+                    "basin": (("time",), np.repeat(ds_custom["tc_basins"][i].item(), n_time)),
+                    "radius_max_wind": (("time",), np.zeros(n_time)),
+                    "radius_oci": (("time",), np.zeros(n_time)),
+                    "time_step": (("time",), np.full(n_time, dt_hours)),
+                },
+                attrs={
+                    "name": storm_name,
+                    "start_date": start_date_iso,
+                    "end_date": end_date_iso,
+                    "storm_basin": storm_basin,
+                    "sid": int(i),
+                    "id_no": int(i),
+                    "category": category,
+                    "orig_event_flag": True,
+                    "data_provider": "custom",
+                    "max_sustained_wind_unit": "kn",
+                    "central_pressure_unit": "mb",
+                }
+            )
 
-        lon = ((lon + 180) % 360) - 180
-        lat = np.clip(lat, -90, 90)
-
-        vmax_max = vmax.max().item()
-        category = (
-            0 if vmax_max < 33 else
-            1 if vmax_max < 43 else
-            2 if vmax_max < 50 else
-            3 if vmax_max < 58 else
-            4 if vmax_max < 70 else
-            5
-        )
-
-        ds = xr.Dataset(
-            coords={"time": time_dt},
-            data_vars={
-                "lon": (("time",), lon),
-                "lat": (("time",), lat),
-                "max_sustained_wind": (("time",), vmax),
-                "central_pressure": (("time",), cp),
-                "environmental_pressure": (("time",), env),
-                "basin": (("time",), np.repeat(ds_custom["tc_basins"][i].item(), n_time)),
-                "radius_max_wind": (("time",), np.zeros(n_time)),
-                "radius_oci": (("time",), np.zeros(n_time)),
-                "time_step": (("time",), np.full(n_time, dt_hours)),
-            },
-            attrs={
-                "name": f"CUSTOM_{i}",
-                "sid": int(i),
-                "id_no": int(i),
-                "category": category,
-                "orig_event_flag": True,
-                "data_provider": "custom",
-                "max_sustained_wind_unit": "kn",
-                "central_pressure_unit": "mb",
-            }
-        )
-
-        storms.append(ds)
+            storms.append(ds)
 
     return TCTracks(data=storms)
 
@@ -197,46 +204,7 @@ def generate_basin_centroids(basin: str, res: float = 0.1) -> "Centroids":
 
     return centroids
 
-def split_tracks_by_category(tc_tracks: TCTracks) -> dict[str, TCTracks]:
-    """
-    Split a TCTracks object into multiple TCTracks subsets based on the 'category' attribute.
-    """
-    category_severity_map = {
-        "severe": [4, 5],
-        "moderate": [1, 2, 3],
-        "tropical": [0],
-    }
 
-    results = {}
-
-    # Extract track list
-    tracks = tc_tracks.data
-
-    for label, cats in category_severity_map.items():
-        # Select only those tracks with matching category
-        filtered = [tr for tr in tracks if getattr(tr, "category", None) in cats]
-
-        if not filtered:
-            print(f"⚠️ No events found for '{label}' categories {cats}")
-            continue
-
-        # Create a new TCTracks object containing only these storms
-        new_tc = TCTracks()
-        new_tc.data = filtered
-        results[label] = new_tc
-
-    return results
-
-def generate_severity_tracks(tc_tracks: TCTracks) -> tuple[TCTracks | None, TCTracks | None, TCTracks | None]:
-    """
-    Generate separate TCTracks objects for each severity category.
-    """
-    split_tracks = split_tracks_by_category(tc_tracks)
-    tropical_tracks = split_tracks.get("tropical")
-    moderate_tracks = split_tracks.get("moderate")
-    severe_tracks = split_tracks.get("severe")
-
-    return tropical_tracks, moderate_tracks, severe_tracks
 
 def generate_hazard_per_track(tc_tracks: TCTracks, centroids: Centroids) -> TropCyclone:
     """
@@ -260,6 +228,10 @@ def generate_speed_per_storm(haz: TropCyclone, centroids: Centroids, tc_tracks: 
 
     for i, event in enumerate(tc_tracks.data):
         storm_name = event.name  # <-- Grab the storm name directly
+        storm_start_date = event.start_date
+        storm_end_date = event.end_date
+        storm_basin = event.storm_basin
+        storm_category = event.category
         times = event.time  # array of timesteps
         wf = haz.windfields[i].toarray()  # shape: (time, n_centroids, 2)
 
@@ -294,7 +266,10 @@ def generate_speed_per_storm(haz: TropCyclone, centroids: Centroids, tc_tracks: 
             "description": f"Storm {storm_name} wind speed",
             "units": "m/s",
             "storm_name": storm_name,
-            "category": getattr(event, "category", None)
+            "start_date": storm_start_date,
+            "end_date": storm_end_date,
+            "basin": storm_basin,
+            "category": storm_category,
         })
 
         storm_list_speed.append(da_speed)
@@ -305,298 +280,485 @@ def generate_speed_per_storm(haz: TropCyclone, centroids: Centroids, tc_tracks: 
     return storm_list_speed
 
 
-def generate_intensity_per_storm(haz: TropCyclone, centroids: Centroids, tc_tracks: TCTracks) -> list[xr.DataArray]:
-    # Extract lat/lon from centroids
-    lat = np.unique(centroids.coord[:, 0])
-    lon = np.unique(centroids.coord[:, 1])
-    lat = np.sort(lat)
-
-    storm_list_intensity = []
-
-    # Loop over storms
-    for i, event in enumerate(tc_tracks.data):
-
-        storm_name = event.name
-        storm_start_date = event.time.min().astype("datetime64[D]").item().isoformat()
-        storm_end_date = event.time.max().astype("datetime64[D]").item().isoformat()
-        storm_basin = np.unique(event.basin.values)[0]  # single string
-
-        # --- Extract 1D intensity for this event ---
-        try:
-            intensity_1d = haz.intensity.toarray()[i, :]  # shape: (n_cells,)
-        except Exception as e:
-            print(f"⚠️ Failed to extract intensity for storm {storm_name}: {e}")
-            continue
-
-        # Expected shape = (n_lat * n_lon)
-        n_lat = len(lat)
-        n_lon = len(lon)
-
-        if intensity_1d.size != (n_lat * n_lon):
-            print(f"⚠️ Skipping storm {storm_name} due to shape mismatch:")
-            print(f"   expected: {n_lat*n_lon}, got: {intensity_1d.size}")
-            continue
-
-        # Reshape into lat/lon grid
-        intensity_2d = intensity_1d.reshape(n_lat, n_lon)
-
-        # Flip latitude for correct map orientation
-        intensity_2d = np.flip(intensity_2d, axis=0)
-
-        # Build DataArray
-        da_intensity = xr.DataArray(
-            intensity_2d,
-            coords={"lat": np.flip(lat), "lon": lon},
-            dims=["lat", "lon"],
-            name=f"{storm_name}_intensity",
-            attrs={
-                "description": f"Storm {storm_name} intensity (max 3-sec gust wind speed)",
-                "units": "m/s",
-                "storm_name": storm_name,
-                "category": getattr(event, "category", None),
-                "start_date": storm_start_date,
-                "end_date": storm_end_date,
-                "basin": storm_basin,
-            },
-        )
-
-        storm_list_intensity.append(da_intensity)
-
-        # Free memory
-        del intensity_1d, intensity_2d, da_intensity
-
-    return storm_list_intensity
-
-
-def compute_daily_exposure_from_storm_list(
+def compute_exposure_per_basin_year(
     storm_list: list[xr.DataArray],
     wind_threshold: float = 18.0,
 ) -> dict[str, xr.DataArray]:
     """
-    Compute daily exposure rasters (hours) from a list of per-storm wind speed DataArrays.
-    Uses the per-timestep duration from each storm's 'time_step' data variable.
-    Mimics the reference code by using Xarray broadcasting and resample.
-    """
+    Compute total yearly exposure (in hours) per severity level.
+    Automatically aggregates by year and ensures time coordinates are standardized
+    to 'YYYY-01-01'.
 
-    daily_exposures = {}
-
-    for storm_da in storm_list:
-        if "time_step" not in storm_da.coords:
-            raise ValueError(f"'time_step' coordinate not found in storm {storm_da.name}")
-
-        # --- Compute mask: 1 if speed >= threshold, else 0 ---
-        mask = xr.where(storm_da >= wind_threshold, 1.0, 0.0)
-
-        # --- Multiply mask by timestep duration ---
-        exposure = mask * storm_da["time_step"]
-
-        # --- Resample by day and sum to get daily exposure ---
-        daily = exposure.resample(time="D").sum(dim="time")
-
-        # --- Add each day to output dict ---
-        for day in daily.time.values:
-            day_str = str(np.datetime64(day, "D"))
-            daily_exposures[day_str] = daily.sel(time=day)
-
-    return daily_exposures
-
-
-def generate_exposure_for_severity_from_storms(
-    tc_tracks: TCTracks,
-    basin: str,
-    resolution: float,
-) -> dict[str, dict[str, xr.DataArray]]:
-    """
-    Generate daily exposure rasters from per-storm wind speed datasets for each severity category.
-
-    Handles cases where no tracks exist for a given severity by inserting an empty dict.
-    """
-
-    # Step 1: Generate centroids for the basin
-    centroids = generate_basin_centroids(basin=basin, res=resolution)
-
-    # Step 2: Generate severity-specific tracks
-    tropical_tracks, moderate_tracks, severe_tracks = generate_severity_tracks(tc_tracks)
-    severity_map = {
-        "tropical": tropical_tracks,
-        "moderate": moderate_tracks,
-        "severe": severe_tracks,
+    Output:
+    {
+        "severe":   DataArray(yearly total),
+        "moderate": DataArray(yearly total),
+        "tropical": DataArray(yearly total),
     }
 
-    severity_daily_exposures = {}
-    severity_storm_intensities = {}
+    Each DataArray has:
+        dims: ('time', 'lat', 'lon')
+        time: multiple timestamps (start of each year)
+    """
+    import pandas as pd
 
-    # Step 3: Iterate over severity levels
-    for severity_name, severity_track in severity_map.items():
+    category_severity_map = {
+        "severe": [3, 4, 5],
+        "moderate": [1, 2],
+        "tropical": [0],
+    }
 
-        # Handle None or empty tracks
-        if severity_track is None or len(severity_track.data) == 0:
-            print(f"⚠️ No tracks found for {severity_name} — inserting empty entry.")
-            # severity_daily_exposures[severity_name] = {}  # empty dict
+    # Initialize accumulators: nested dict[severity][year] = DataArray
+    severity_year_totals = {k: {} for k in category_severity_map.keys()}
+
+    for storm_da in storm_list:
+        # --- Safety checks ---
+        if "time_step" not in storm_da.coords or "time" not in storm_da.coords:
+            raise ValueError(f"Storm {storm_da.name} missing required coordinates")
+
+        # --- Get classification ---
+        storm_category = storm_da.attrs.get("category", None)
+        if storm_category is None:
+            raise ValueError(f"Storm {storm_da.name} missing 'category' metadata")
+
+        # Find severity label
+        severity = next((s for s, cats in category_severity_map.items() if storm_category in cats), None)
+        if severity is None:
             continue
 
-        print(f"🌀 Processing {severity_name.upper()} cyclones ({len(severity_track.data)} tracks)...")
+        # --- Step 1: Mask where wind ≥ threshold ---
+        mask = xr.where(storm_da >= wind_threshold, 1.0, 0.0)
 
-        # Step 3.2: Generate hazards
-        haz = generate_hazard_per_track(severity_track, centroids)
+        # --- Step 2: Exposure ---
+        exposure_raw = mask * storm_da["time_step"]
 
-        # Step 3.2: Generate per-storm wind speed DataArrays
-        storm_list = generate_speed_per_storm(haz, centroids, severity_track)
-
-        # Step 3.3: Generate per-storm intensity DataArrays
-        storm_list_intensity = generate_intensity_per_storm(haz, centroids, severity_track)
-
-        # Step 3.4: Compute daily exposure rasters using the storm list
-        daily_exposures = compute_daily_exposure_from_storm_list(storm_list)
-
-        severity_daily_exposures[severity_name] = daily_exposures
-        severity_storm_intensities[severity_name] = storm_list_intensity
-
-    return severity_daily_exposures, severity_storm_intensities
-
-
-def save_daily_exposure_rasters(
-        severity_daily_exposures: dict, 
-        output_dir: Path,
-        model: str,
-        variant: str,
-        scenario: str,
-        basin: str,
-        draw: int | str,
-        ):
-    """
-    Save daily exposure rasters for each severity level to GeoTIFF files using rioxarray
-    """
-
-    save_dir = output_dir / model / variant / scenario / basin / str(draw)
-
-    for severity, day_dict in severity_daily_exposures.items():
-        severity_dir = save_dir / "daily_exposure" / severity
-        severity_dir.mkdir(exist_ok=True, parents=True)
-
-        for day_str, da in day_dict.items():
-            da = da.astype(np.float32)
-
-            # Skip empty rasters
-            if da.sum().item() == 0:
-                continue
-
-            # Assign proper CRS if missing
-            if da.rio.crs is None:
-                da = da.rio.write_crs("EPSG:4326", inplace=True)
-
-            # Ensure proper names for rioxarray (lat->y, lon->x)
-            da_rio = da.rename({"lat": "y", "lon": "x"})
-
-            # Save GeoTIFF
-            save_name = f"{day_str}_exposure_hours"
-            out_path = severity_dir / f"{save_name}.tif"
-            da_rio.rio.to_raster(out_path)
-
-            # Optional: set file permissions
-            os.chmod(out_path, 0o775)
-            print(f"💾 Saved: {out_path}")
-
-def save_intensity_per_storm_rasters(
-        severity_storm_intensities: dict,
-        output_dir: Path,
-        model: str,
-        variant: str,
-        scenario: str,
-        basin: str,
-        draw: int | str,
-        ):
-    """
-    Save per-storm intensity rasters for each severity level to GeoTIFF files using rioxarray
-    """
-    save_dir = output_dir / model / variant / scenario / basin / str(draw)
-
-    for severity, storm_list in severity_storm_intensities.items():
-        severity_dir = save_dir / "intensity" / severity
-        severity_dir.mkdir(exist_ok=True, parents=True)
-
-        for da in storm_list:
-            da = da.astype(np.float32)
-
-            # Skip empty rasters
-            if da.sum().item() == 0:
-                continue
-
-            # Assign proper CRS if missing
-            if da.rio.crs is None:
-                da = da.rio.write_crs("EPSG:4326", inplace=True)
-
-            # Ensure proper names for rioxarray (lat->y, lon->x)
-            da_rio = da.rename({"lat": "y", "lon": "x"})
-
-            # Save GeoTIFF
-            start_date = da.attrs.get("start_date").split("T")[0]
-            end_date = da.attrs.get("end_date").split("T")[0]
-            basin = da.attrs.get("basin")
-            storm_name = f"{basin}_{start_date}_{end_date}"
+        # --- Step 3: Sum per year ---
+        years = pd.DatetimeIndex(storm_da["time"].values).year
+        for yr in np.unique(years):
+            storm_total_year = exposure_raw.sel(time=years == yr).sum(dim="time", skipna=True)
             
-            out_path = severity_dir / f"{storm_name}_intensity.tif"
-            da_rio.rio.to_raster(out_path)
+            if yr in severity_year_totals[severity]:
+                severity_year_totals[severity][yr] += storm_total_year
+            else:
+                severity_year_totals[severity][yr] = storm_total_year
 
-            # Optional: set file permissions
-            os.chmod(out_path, 0o775)
-            print(f"💾 Saved intensity raster: {out_path}")
+    # --- Final formatting: combine per severity, add standardized time ---
+    result_dict = {}
+    for severity, year_dict in severity_year_totals.items():
+        if not year_dict:
+            continue
+        # Stack per year into single DataArray with time dimension
+        da_list = []
+        time_coords = []
+        for yr, da in sorted(year_dict.items()):
+            da_list.append(da)
+            time_coords.append(np.datetime64(f"{yr}-01-01"))
 
-def generate_and_save_daily_exposure_rasters(
+        final_da = xr.concat(da_list, dim="time")
+        final_da = final_da.assign_coords(time=time_coords)
+        final_da = final_da.astype("float32")
+
+        final_da.attrs.update({
+            "description": (
+                f"Total yearly exposure hours per pixel for storms in category {severity} "
+                f"where wind ≥ {wind_threshold} m/s"
+            ),
+            "units": "hours",
+            "aggregation": "total_year",
+            "wind_threshold_m_s": wind_threshold,
+            "severity_level": severity,
+            "category_values": category_severity_map[severity],
+        })
+        final_da.name = "exposure"
+        result_dict[severity] = final_da
+
+    return result_dict
+
+
+def generate_yearly_intensity_by_severity(
+    haz: TropCyclone,
+    centroids: Centroids,
+    tc_tracks: TCTracks,
+) -> dict[str, xr.DataArray]:
+    """
+    Generate yearly max intensity per severity.
+    Now supports single or multi-year tc_tracks automatically.
+
+    Output:
+        {
+            "severe":   DataArray(time=years, lat, lon),
+            "moderate": DataArray(time=years, lat, lon),
+            "tropical": DataArray(time=years, lat, lon),
+        }
+    """
+    
+    category_severity_map = {
+        "severe": [3, 4, 5],
+        "moderate": [1, 2],
+        "tropical": [0],
+    }
+
+    # Extract grid dimensions
+    lat = np.sort(np.unique(centroids.coord[:, 0]))
+    lon = np.unique(centroids.coord[:, 1])
+    n_lat, n_lon = len(lat), len(lon)
+
+    # Store per severity & per year
+    severity_year_max = {s: {} for s in category_severity_map.keys()}
+
+    for i, event in enumerate(tc_tracks.data):
+        storm_name = event.name
+        storm_category = getattr(event, "category", None)
+
+        if storm_category is None:
+            raise ValueError(f"Storm {storm_name} missing 'category' attribute")
+
+        # Map to severity
+        severity = next((s for s, vals in category_severity_map.items() if storm_category in vals), None)
+        if severity is None:
+            continue
+
+        # Get storm year
+        try:
+            storm_year = int(event['time'].dt.year[0].item())
+        except:
+            storm_year = int(event.time.dt.year.mode().item())
+
+        # Extract intensity
+        try:
+            intensity_1d = haz.intensity.toarray()[i, :]
+        except Exception as e:
+            print(f"⚠️ Failed to extract intensity for {storm_name}: {e}")
+            continue
+
+        # Check grid compatibility
+        if intensity_1d.size != n_lat * n_lon:
+            print(f"⚠️ Skipping {storm_name}, wrong grid size: {intensity_1d.size} vs {n_lat*n_lon}")
+            continue
+
+        # Format to 2D
+        intensity_2d = np.flip(intensity_1d.reshape(n_lat, n_lon), axis=0)
+
+        # Build DataArray
+        da = xr.DataArray(
+            intensity_2d[np.newaxis, :, :],
+            coords={"time": [np.datetime64(f"{storm_year}-01-01")],
+                    "lat": np.flip(lat),
+                    "lon": lon},
+            dims=["time", "lat", "lon"],
+        )
+
+        # Accumulate max per year
+        if storm_year not in severity_year_max[severity]:
+            severity_year_max[severity][storm_year] = da
+        else:
+            severity_year_max[severity][storm_year] = xr.DataArray(
+                np.maximum(severity_year_max[severity][storm_year].values, da.values),
+                coords=da.coords,
+                dims=da.dims,
+            )
+
+        del intensity_1d, intensity_2d, da
+
+    # Finalize per severity
+    final_result = {}
+    for s, year_dict in severity_year_max.items():
+        if not year_dict:
+            continue
+
+        # Stack along time
+        da_list = []
+        years_sorted = sorted(year_dict.keys())
+        for yr in years_sorted:
+            da = year_dict[yr]
+            da.attrs.update({
+                "description": f"Max gust intensity for {s} storms in {yr}",
+                "units": "m/s",
+                "aggregation": "max_yearly_intensity",
+                "year": yr,
+                "severity_level": s,
+                "category_values": category_severity_map[s],
+            })
+            da.name = "intensity"
+            da_list.append(da)
+
+        final_da = xr.concat(da_list, dim="time")
+        final_result[s] = final_da
+
+    return final_result
+
+
+
+# create function to run across all basins
+def generate_merged_data_across_basins(
     root_path: Path,
     model: str,
     variant: str,
     scenario: str,
     batch_year: str,
-    basin: str,
     draw: int | str,
     resolution: float,
-    output_dir: Path,
+    year: int = None,
+) -> tuple[dict[str, xr.DataArray], dict[str, xr.DataArray]]:
+    basins = ['EP', 'NA', 'NI', 'SI', 'SP', 'WP']
+    
+    basin_level_exposure = {}
+    basin_level_intensity = {}
+
+    for basin in basins:
+        print(f"Processing basin: {basin}")
+
+        ds_custom = read_custom_tracks(
+            root_path,
+            model,
+            variant,
+            scenario,
+            batch_year,
+            basin,
+            draw,
+            year=year,  # let function read all years
+        )
+
+        tc_tracks = prepare_minimal_tctracks_from_custom(ds_custom)
+        centroids = generate_basin_centroids(basin=basin, res=resolution)
+        haz = generate_hazard_per_track(tc_tracks, centroids)
+        storm_list = generate_speed_per_storm(haz, centroids, tc_tracks)
+
+        severity_exposure = compute_exposure_per_basin_year(storm_list, wind_threshold=18.0)
+        severity_intensity = generate_yearly_intensity_by_severity(haz, centroids, tc_tracks)
+
+        basin_level_exposure[basin] = severity_exposure
+        basin_level_intensity[basin] = severity_intensity
+
+    # Merge exposure across basins per year
+    merged_exposure = {}
+    for severity in ["tropical", "moderate", "severe"]:
+        da_list = [basin_level_exposure[b][severity] for b in basins if severity in basin_level_exposure[b]]
+        if da_list:
+            merged_da = xr.concat(da_list, dim="basin", join="outer").sum(dim="basin")  # sum across basins
+            merged_exposure[severity] = merged_da
+
+    # Merge intensity across basins per year
+    merged_intensity = {}
+    for severity in ["tropical", "moderate", "severe"]:
+        da_list = [basin_level_intensity[b][severity] for b in basins if severity in basin_level_intensity[b]]
+        if da_list:
+            merged_da = xr.concat(da_list, dim="basin", join="outer").max(dim="basin")  # max across basins
+            merged_intensity[severity] = merged_da
+
+    return merged_exposure, merged_intensity
+
+
+
+##### TEST RR MODELS #####
+# Log-linear RR model
+def rr_function(exposure, reference, beta):
+    return np.exp(beta * (exposure - reference))
+
+# Define range of wind intensities (m/s) for testing
+# Modify as needed based on realistic storm ranges
+WIND_RANGE = np.arange(0, 70, 1)  # 0–69 m/s
+
+# Placeholder model dictionaries using lookup tables
+RR_CARDIO_MODEL = {
+    "winds": WIND_RANGE,
+    "rr": rr_function(WIND_RANGE, reference=0, beta=0.02)  # example slope
+}
+
+RR_RESP_MODEL = {
+    "winds": WIND_RANGE,
+    "rr": rr_function(WIND_RANGE, reference=0, beta=0.03)  # example steeper slope
+}
+#########################################################################################
+
+def compute_yearly_rr(merged_intensity: dict[str, xr.DataArray], rr_model: dict[str, np.ndarray]) -> dict[str, xr.DataArray]:
+
+    
+    rr_severity = {}
+    winds = rr_model["winds"]
+    rr_vals = rr_model["rr"]
+    rr_func = lambda w: np.interp(w, winds, rr_vals)
+
+    for severity, da in merged_intensity.items():
+        # Flatten to safely apply np.interp
+        flat = da.values.flatten()
+        rr_flat = rr_func(flat)
+        rr_data = rr_flat.reshape(da.shape)
+
+        da_rr = xr.DataArray(
+            rr_data,
+            coords=da.coords,
+            dims=da.dims,
+            name=f"rr_{severity}",
+            attrs={
+                "description": f"Annual RR ({severity}) based on max wind intensity",
+                "units": "relative risk (multiplier)",
+                "severity": severity,
+            },
+        )
+        rr_severity[severity] = da_rr
+
+    return rr_severity
+
+
+def build_severity_dataset(
+    merged_exposure: dict,
+    merged_intensity: dict,
+    rr_cardio: dict,
+    rr_resp: dict,
+    crs: str = None,
 ):
     """
-    Generate and save daily exposure rasters for each severity category.
+    Build a single dataset with 3 severity bands and multi-year time dimension.
+    Includes exposure, intensity, and relative risk (cardio and respiratory).
     """
 
-    # Step 1: Read in custom tracks from tc_risk model
-    ds_custom = read_custom_tracks(
+    severity_order = ["tropical", "moderate", "severe"]
+    
+    exposure_da_list = []
+    intensity_da_list = []
+    rr_cardio_da_list = []
+    rr_resp_da_list = []
+    valid_severities = []
+
+    for sev in severity_order:
+        for d in [merged_exposure, merged_intensity, rr_cardio, rr_resp]:
+            assert sev in d, f"Missing {sev} in input"
+        
+        exposure_da_list.append(merged_exposure[sev])
+        intensity_da_list.append(merged_intensity[sev])
+        rr_cardio_da_list.append(rr_cardio[sev])
+        rr_resp_da_list.append(rr_resp[sev])
+        valid_severities.append(sev)
+
+    # Concatenate along band dimension
+    exposure_band_da = xr.concat(exposure_da_list, dim="band").assign_coords(band=valid_severities)
+    intensity_band_da = xr.concat(intensity_da_list, dim="band").assign_coords(band=valid_severities)
+    rr_cardio_band_da = xr.concat(rr_cardio_da_list, dim="band").assign_coords(band=valid_severities)
+    rr_resp_band_da = xr.concat(rr_resp_da_list, dim="band").assign_coords(band=valid_severities)
+
+    # Build final dataset
+    final_ds = xr.Dataset(
+        {
+            "exposure": exposure_band_da,
+            "intensity": intensity_band_da,
+            "rr_cardio": rr_cardio_band_da,
+            "rr_resp": rr_resp_band_da,
+        }
+    )
+
+    # Preserve CRS and years metadata
+    if crs is None:
+        crs = getattr(exposure_band_da, "crs", None)
+    if crs is not None:
+        final_ds.attrs["crs"] = crs
+    final_ds.attrs["years"] = list(merged_exposure[severity_order[0]].time.dt.year.values)
+
+    return final_ds
+
+def save_global_dataset(
+    ds: xr.Dataset,
+    output_root: Path,
+    model: str,
+    variant: str,
+    scenario: str,
+    batch_year: str,
+    draw: int | str,
+    year: int = None,
+):
+    """
+    Save global dataset to NetCDF with efficient compression and safe defaults.
+    """
+
+
+    base_path = output_root / model / variant / scenario / batch_year
+    if year is not None:
+        base_path = base_path / str(year)
+    base_path.mkdir(parents=True, exist_ok=True)
+
+
+    draw_suffix = f"_e{draw - 1}" if isinstance(draw, int) and draw > 0 else ""
+
+    if year is not None:
+        fname = f"{model}_{scenario}_{variant}_{batch_year}_{year}{draw_suffix}.nc"
+    else:
+        fname = f"{model}_{scenario}_{variant}_{batch_year}{draw_suffix}.nc"
+
+    output_file = base_path / fname
+
+    # Global compression config
+    comp = dict(zlib=True, complevel=5)
+    encoding = {
+        var: {
+            "dtype": "float32",
+            **comp,
+        }
+        for var in ds.data_vars
+    }
+
+    # Time handling:
+    if "time" in ds.coords:
+        if np.issubdtype(ds["time"].dtype, np.integer) and year is not None:
+            encoding["time"] = {"dtype": "int16"}
+        else:
+            encoding["time"] = {}
+
+    ds.to_netcdf(output_file, encoding=encoding)
+    os.chmod(output_file, 0o775)
+
+
+def generate_global_dataset(
+    root_path: Path,
+    model: str,
+    variant: str,
+    scenario: str,
+    batch_year: str,
+    draw: int | str,
+    resolution: float,
+    year: int = None,
+    output_root: Path = None,
+) -> xr.Dataset:
+    """
+    Generate global severity dataset for given parameters.
+    """
+    merged_exposure, merged_intensity = generate_merged_data_across_basins(
         root_path,
         model,
         variant,
         scenario,
         batch_year,
-        basin,
         draw,
-    )
-
-    # Step 2: Prepare TCTracks object
-    tc_tracks = prepare_minimal_tctracks_from_custom(ds_custom)
-
-
-    # Generate daily exposure rasters
-    severity_daily_exposures, severity_storm_intensities = generate_exposure_for_severity_from_storms(
-        tc_tracks,
-        basin,
         resolution,
+        year,
     )
 
-    # Save rasters to disk
-    save_daily_exposure_rasters(
-        severity_daily_exposures, 
-        output_dir,
+    rr_severity_cardio = compute_yearly_rr(
+        merged_intensity,
+        RR_CARDIO_MODEL,
+    )
+
+    rr_severity_resp = compute_yearly_rr(
+        merged_intensity,
+        RR_RESP_MODEL,
+    )
+
+    final_ds = build_severity_dataset(
+        merged_exposure,
+        merged_intensity,
+        rr_severity_cardio,
+        rr_severity_resp,
+        crs="EPSG:4326",
+    )
+
+    save_global_dataset(
+        final_ds,
+        output_root,
         model,
         variant,
         scenario,
-        basin,
+        batch_year,
         draw,
+        year,
     )
 
-    save_intensity_per_storm_rasters(
-        severity_storm_intensities,
-        output_dir,
-        model,
-        variant,
-        scenario,
-        basin,
-        draw,
-    )
-
+    return
