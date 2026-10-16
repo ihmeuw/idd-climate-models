@@ -259,3 +259,11 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
 - The swarm re-queues tasks that become G (orchestrator.py _process_changed_tasks), at the back of the queue.
 - Result: stage 3 a0 maxed at 450; 4A ~500 (cluster priority limits it, user is fine with that).
 - Watch: those 8 4A tasks (R, instance DONE) could block the admin 0 resource_assignment at the end; if they're still R near the end, mark them D after checking their outputs.
+
+## 2026-10-16 ~10:30 — 4A admin0 group 4854 FATAL (4th damaged stage 1 storm)
+- Group 4854 = EC-Earth3 r1i1p1f1 ssp126 2046-2050 EP draws 48-59; only draw 58 incomplete (year 2050).
+- Cause: exposure storm_0112 in ..._e57.zarr has no zarr.json (dir created 2026-10-11 19:28:28, same kill window). Intensity intact.
+- Regenerated (scratchpad regen_storm_d.py): intensity identical, landfall identical, exposure 56x148, 2050-10-01..12.
+  Staged at /mnt/share/homes/mfiking/climada_repair/20261016_storm_0112_exposure/storm_0112. User swaps.
+- After the swap: reset task 409010478 to G via the PUT /task/update_statuses route (CLI refuses: downstream tree >10k).
+- 4A limit raised to 2000 by user (5G/1 core/2h per job).
