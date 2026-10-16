@@ -267,3 +267,5 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   Staged at /mnt/share/homes/mfiking/climada_repair/20261016_storm_0112_exposure/storm_0112. User swaps.
 - After the swap: reset task 409010478 to G via the PUT /task/update_statuses route (CLI refuses: downstream tree >10k).
 - 4A limit raised to 2000 by user (5G/1 core/2h per job).
+- 16:30 user swapped storm_0112 (verified identical, opens). Reset 409010478 F->G via endpoint; swarm queued it ~3 min later,
+  reran (draw 58 only) and DONE 16:40; draw 58 now has admin_level parquet + 5 yearly. 4A admin0: no fatal tasks left.
