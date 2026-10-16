@@ -250,3 +250,12 @@ Continuing idd-climate-models CLIMADA v3 rerun (non-ensemble central pressure).
 Stage 1 done; stage 2 running; 4A/4B resources tightened and committed. Next:
 respec stage 3 resources from v2 workflows. See .claude/memory.md.
 ```
+
+## 2026-10-16 08:30 — stale RUNNING tasks after resume, fixed
+- Tasks still marked R from the dead run (no SLURM job) counted against max_concurrent: stage 3 a0 had 269, 4A had 437 (+8 whose latest instance is DONE but the task is still R; left alone).
+- Found with scratchpad find_zombies.py: latest instance DISTRIBUTOR_ID not in squeue and job id < resume job ids.
+- Stage 3: `jobmon task update -t ... -w 638563 -s REGISTERED --force` (50 ids per call).
+- 4A: the CLI adds the downstream tree (~30k admin 1 tasks) and refuses anything over 10k, a client-side check. Sent only the stale ids to the server's PUT /task/update_statuses route via Requester instead (downstream tasks were already G).
+- The swarm re-queues tasks that become G (orchestrator.py _process_changed_tasks), at the back of the queue.
+- Result: stage 3 a0 maxed at 450; 4A ~500 (cluster priority limits it, user is fine with that).
+- Watch: those 8 4A tasks (R, instance DONE) could block the admin 0 resource_assignment at the end; if they're still R near the end, mark them D after checking their outputs.
