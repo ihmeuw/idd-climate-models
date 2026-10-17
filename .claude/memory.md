@@ -269,3 +269,6 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
 - 4A limit raised to 2000 by user (5G/1 core/2h per job).
 - 16:30 user swapped storm_0112 (verified identical, opens). Reset 409010478 F->G via endpoint; swarm queued it ~3 min later,
   reran (draw 58 only) and DONE 16:40; draw 58 now has admin_level parquet + 5 yearly. 4A admin0: no fatal tasks left.
+- Scan of stage 1 for more damaged groups (scratchpad scan_window.py / scan_window2.py): all 733,600 draw stores listed;
+  stores last written 2026-10-11 19:00 -> 10-12 06:00 (5,349 + 19,701); storm groups written 19:00-20:00 = 127,949;
+  missing group/array zarr.json = 0 (the 4 known ones are already repaired). Silent lost-chunk damage NOT checked.
