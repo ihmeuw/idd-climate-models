@@ -1146,9 +1146,27 @@ checked per (combo, year) in 32 threads: every job needs a parquet ≥ 1 KB or a
 `.no_intersection` marker. 16,968 (combo, year) tasks per level.
 
 Resources: memory by basin (`_BASIN_RESOURCES`; a task holds one population
-window at a time, as a per-job task did). Runtime = factor × (v2 per-job
-runtime / 5) × (0.67 + 0.33 × jobs), min 10 min: admin 0 10–390 min, admin 1
-10–170 min. Retries ×1.25 memory, ×1.75 runtime, `max_attempts = 5`.
+window at a time, as a per-job task did). Runtime = factor × (per-job base /
+5) × (0.67 + 0.33 × jobs), min 10 min, where jobs = storm draws × 2 relative
+risks. Retries ×1.25 memory, ×1.75 runtime, `max_attempts = 5`.
+
+Calibration (2026-10-17, v3 runs 638563 / 638562, every task): memory =
+1.1 × peak GiB; base = the value at which factor 1.5 covers 99.5% of tasks.
+
+| Level | AU | EP | NA | NI | SI | SP | WP |
+|---|---|---|---|---|---|---|---|
+| 0 | 47 G / 40 | 102 G / 60 | 66 G / 75 | 18 G / 30 | 25 G / 20 | 18 G / 15 | 32 G / 40 |
+| 1 | 4 G / 3 | 11 G / 20 | 6 G / 15 | 8 G / 20 | 2 G / 1 | 2 G / 1 | 8 G / 15 |
+
+The previous (v2-derived) values under-sized NA admin 0 (362 timeouts + 1
+OOM, 5 tasks fatal) and admin 1 memory (OOMs: NA 908 at 4 G, EP 330 at 8 G,
+AU 59 at 3 G), and over-asked elsewhere. Requested core-hours drop 15%
+(admin 0) and 27% (admin 1).
+
+Re-running failed tasks: use `--combo` (only unfinished years are
+submitted) with a larger `--runtime_factor`, not `jobmon workflow resume`
+or `jobmon task update -s G`. Both restart a task at its **base** request,
+not the scaled retry, so a task that timed out will time out again first.
 
 ### CLI
 
@@ -1383,6 +1401,9 @@ admin 0 task):
 |---|---|---|---|---|---|---|---|
 | 0 | 43 G / 55 min | 101 G / 65 min | 53 G / 60 min | 19 G / 40 min | 28 G / 30 min | 38 G / 25 min | 33 G / 55 min |
 | 1 | 3 G / 6 min | 8 G / 29 min | 4 G / 20 min | 12 G / 20 min | 2 G / 5 min | 2 G / 5 min | 7 G / 17 min |
+
+(Superseded 2026-10-17 by the v3 calibration in the combo-year Launcher
+section above.)
 
 Retries scale memory ×1.25 and runtime ×1.75 (`default_resource_scales`), up
 to `max_attempts = 5`; a retry skips years already written.

@@ -31,15 +31,17 @@ if ADMIN_LEVEL == 0:
         "/mnt/team/rapidresponse/pub/tropical-storms/climada/output/storm_draw_admin0_count_v3.parquet"
     )
     GENERATE_SCRIPT = Path(__file__).resolve().parent.parent / "prep" / "generate_storm_draw_admin0_count.py"
-    # basin: (memory GB, per-job runtime min). v2 admin 0 peak memory / longest task
-    # (runtime summed over attempts), workflows 584230/584480/584688:
-    # AU 37.4G/46m, EP 87.8G/54m (every sampled EP task OOMed at 50G), NA 46.0G/49m,
-    # NI 16.5G/33m, SI 23.6G/22m, SP 32.4G/19m, WP 28.3G/44m. Memory is set by the
-    # largest 100 m population window, which a combo task holds one at a time,
-    # as a per-job task did.
+    # basin: (memory GB, per-job runtime min). Calibrated on the v3 combo-year run
+    # (wf 638563, 16,968 tasks, 2026-10-17): memory = 1.1 x peak (GiB); runtime
+    # base = the value at which --runtime_factor 1.5 covers 99.5% of tasks
+    # (coverage 99.3-99.7% per basin). Peak GiB / old -> new base:
+    # AU 42.5 / 55->40, EP 92.6 / 65->60, NA 59.3 / 60->75, NI 15.9 / 40->30,
+    # SI 22.2 / 30->20, SP 15.9 / 25->15, WP 28.3 / 55->40. The previous values
+    # (from v2) under-sized NA: 362 timeouts + 1 OOM at (53, 60), 5 of them fatal.
+    # Memory is set by the largest 100 m population window.
     _BASIN_RESOURCES = {
-        "AU": (43, 55), "EP": (101, 65), "NA": (53, 60), "NI": (19, 40),
-        "SI": (28, 30), "SP": (38, 25), "WP": (33, 55),
+        "AU": (47, 40), "EP": (102, 60), "NA": (66, 75), "NI": (18, 30),
+        "SI": (25, 20), "SP": (18, 15), "WP": (32, 40),
     }
 else:
     SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage3_v3_admin1/")
@@ -47,14 +49,13 @@ else:
         "/mnt/team/rapidresponse/pub/tropical-storms/climada/output/storm_draw_admin1_count_v3.parquet"
     )
     GENERATE_SCRIPT = Path(__file__).resolve().parent.parent / "prep" / "generate_storm_draw_admin1_count.py"
-    # Same, v2 admin 1 workflows 589680/589842: AU 2.2G/5m, EP 6.2G/24m,
-    # NA 3.0G/16m and NI 10.0G/16m (both pinned at their 3G/10G limits),
-    # SI 1.1G/0.5m, SP 1.0G/0.4m, WP 6.0G/14m. v3 combo-year run (wf 638562):
-    # every NA task OOMed at 4G after 12-16 min, AU peaked at 3.0G of 3G, so
-    # NA 10G and AU 4G.
+    # Same calibration on the v3 admin 1 run (wf 638562): peak GiB / old -> new
+    # base: AU 3.5 / 6->3, EP 9.8 / 29->20, NA 5.1 / 20->15, NI 7.1 / 20 (kept;
+    # 15 covers 98.8%), SI 1.0 / 5->1, SP 1.0 / 5->1, WP 7.0 / 17->15. That run
+    # OOMed NA 908x at 4G, EP 330x at 8G and AU 59x at 3G; no timeouts.
     _BASIN_RESOURCES = {
-        "AU": (4, 6), "EP": (8, 29), "NA": (10, 20), "NI": (12, 20),
-        "SI": (2, 5), "SP": (2, 5), "WP": (7, 17),
+        "AU": (4, 3), "EP": (11, 20), "NA": (6, 15), "NI": (8, 20),
+        "SI": (2, 1), "SP": (2, 1), "WP": (8, 15),
     }
 
 UNIQUE_KEYS = ["source_id", "variant_label", "experiment_id", "batch_year", "basin"]
