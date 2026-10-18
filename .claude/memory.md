@@ -288,3 +288,9 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
 - 4B timing (22 groups, all OK): v3 4B ~3.9x (admin 0) / 5.9x (admin 1) faster than v2. Estimated 65k job-h admin 0
   (avg 18 GB/job), 11.7k job-h admin 1 (4.5 GB/job). 4B launcher GROUP_RESOURCES per level/class committed.
 - Recommendation given: admin 1 first (~5-9 h at 2000-2500), then admin 0 (~1.5-2 days); launch launchers via sbatch on long.q.
+- 2026-10-17 23:34 4B admin 1 LAUNCHED: wf 640362, launcher sbatch 59220268 (long.q, p0009),
+  climada_logs/stage4b_launch.sbatch (ADMIN, MAXC). Validation of timing outputs vs v2: no systematic bias.
+- First 1,000 attempts OOM at 5G in ~18 s: main read the whole 30.7M-row grouped parquet (~9 GB).
+  Fixed (filtered read, 0.39 GiB; real group 0.81 GiB peak) and swapped in mid-run (commit above).
+  Retries ran at 15G -> concurrency set to 330 (5 TB budget); background job raises to 1000 when no 15G jobs remain.
+- Stage 3 a0 NA rerun wf 640347 DONE -> stage 3 admin 0 complete.
