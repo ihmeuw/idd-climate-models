@@ -1,3 +1,4 @@
+import argparse
 import hashlib
 import uuid
 import numpy as np
@@ -5,10 +6,18 @@ import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
 from pathlib import Path
 
-# ── Admin level ───────────────────────────────────────────────────────────────
-# Set to 0 or 1. Controls which resource parquet, output root, and
-# --admin_level flag passed to the main and post-processing scripts.
-ADMIN_LEVEL = 1
+parser = argparse.ArgumentParser(description="Launch stage 4B for one admin level")
+parser.add_argument("--admin_level", type=int, required=True, choices=[0, 1],
+                    help="Selects the 4A resource parquet, the output root and the "
+                         "--admin_level passed to the main and post-processing scripts")
+parser.add_argument("--max_concurrent", type=int, default=2500,
+                    help="Jobmon max_concurrently_running for the workflow")
+parser.add_argument("--dry_run", action="store_true",
+                    help="Group, check sentinels and print the resource summary; "
+                         "write nothing and submit nothing")
+args = parser.parse_args()
+
+ADMIN_LEVEL = args.admin_level
 
 # ── Completion check ──────────────────────────────────────────────────────────
 # True  — skip groups that already have a sentinel on disk (normal resume).
@@ -129,7 +138,7 @@ tool = Tool(name=f"CLIMADA_stage4b_admin{ADMIN_LEVEL}")
 
 workflow = tool.create_workflow(
     name=f"CLIMADA_stage4b_admin{ADMIN_LEVEL}_{wf_uuid}",
-    max_concurrently_running=2500,
+    max_concurrently_running=args.max_concurrent,
 )
 
 workflow.set_default_compute_resources_from_dict(
@@ -173,10 +182,11 @@ if CHECK_COMPLETION:
 else:
     print("Sentinel check skipped — all groups will be submitted.")
 
-GROUPED_PARQUET_DIR.mkdir(parents=True, exist_ok=True)
 grouped_parquet_path = GROUPED_PARQUET_DIR / f"grouped_tasks_{wf_uuid}.parquet"
-meta_df.to_parquet(grouped_parquet_path, index=False)
-print(f"✅ Grouped task list saved → {grouped_parquet_path}")
+if not args.dry_run:
+    GROUPED_PARQUET_DIR.mkdir(parents=True, exist_ok=True)
+    meta_df.to_parquet(grouped_parquet_path, index=False)
+    print(f"✅ Grouped task list saved → {grouped_parquet_path}")
 
 # Compute per-group SLURM resources.
 # All tasks in a group share the same memory_gb (by construction).
@@ -218,6 +228,16 @@ print(
     .rename(columns={"count": "n_groups", "sum": "n_tasks"})
     .sort_index()
 )
+print("\n=== Groups and requested memory-hours per memory class ===")
+print(
+    group_meta.assign(mem_h=group_meta["memory_gb"] * group_meta["runtime_slot_min"] / 60)
+    .groupby("memory_gb")
+    .agg(n_groups=("group_id", "size"), n_tasks=("n_tasks", "sum"),
+         runtime_min=("runtime_slot_min", "max"), requested_gb_h=("mem_h", "sum"))
+    .round(0)
+)
+if args.dry_run:
+    raise SystemExit("DRY RUN: nothing written or submitted.")
 
 # One Jobmon task template per unique (memory, runtime) resource combination.
 unique_configs = group_meta[["runtime_str", "memory_str"]].drop_duplicates()
@@ -309,8 +329,9 @@ print("For full information see the Jobmon GUI:")
 print(f"https://jobmon-gui.ihme.washington.edu/#/workflow/{workflow.workflow_id}")
 
 try:
-    # 5 days; Jobmon's default (10 h) stopped the first stage 1 run mid-way.
-    status = workflow.run(seconds_until_timeout=5 * 24 * 3600)
+    # 12 days (the long.q limit); Jobmon's default (10 h) stopped the first
+    # stage 1 run mid-way, and v2 admin 0 4B alone took ~6 days.
+    status = workflow.run(seconds_until_timeout=12 * 24 * 3600)
     print(f"Workflow {workflow.workflow_id} completed with status {status}.")
 except Exception as e:
     print(f"❌ Workflow submission failed: {e}")
