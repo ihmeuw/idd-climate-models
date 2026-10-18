@@ -272,3 +272,19 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
 - Scan of stage 1 for more damaged groups (scratchpad scan_window.py / scan_window2.py): all 733,600 draw stores listed;
   stores last written 2026-10-11 19:00 -> 10-12 06:00 (5,349 + 19,701); storm groups written 19:00-20:00 = 127,949;
   missing group/array zarr.json = 0 (the 4 known ones are already repaired). Silent lost-chunk damage NOT checked.
+
+## 2026-10-17 evening
+- 4A 638708 DONE (both levels; resource_estimation_all_storms.parquet admin0 10-16 23:18, admin1 10-17 03:02).
+- Stage 3 a0 638563: 16,963 D + 5 F (MRI r5 historical NA, timeouts at 80m). Rerun as a new 5-task workflow via
+  launcher --combo x4 --runtime_factor 4.5 (250m/53G), launched 20:25, log climada_logs/stage3_admin0_NA_rerun_*.log.
+- Jobmon lesson: task reset to G (or resume of F) restarts at the BASE request, not the scaled retry.
+- User asked: fix stage 3 resource sizing for future reruns. Data: scratchpad s3a0_instances.parquet (all attempts),
+  s3a0_done_features.parquet; SLURM time-limit join running (s3a0_instances_sacct.parquet).
+- 4B launcher: added --admin_level/--max_concurrent/--dry_run, run timeout 12 d (uncommitted). Dry runs:
+  admin0 171,536 groups / 36.7M rows; admin1 108,113 groups / 30.7M rows; all groups request 270m.
+- 4B timing: 22 sampled groups (2 per memory class per level) running via sbatch in
+  /mnt/share/homes/mfiking/climada_4b_timing (SAVE_ROOT redirected). First: admin0 class-3 group 360 rows in 159 s.
+- Stage 3 calibration committed f93cf56 (both levels, STAGES.md rerun guidance). 4B launcher CLI cc7434e.
+- 4B timing (22 groups, all OK): v3 4B ~3.9x (admin 0) / 5.9x (admin 1) faster than v2. Estimated 65k job-h admin 0
+  (avg 18 GB/job), 11.7k job-h admin 1 (4.5 GB/job). 4B launcher GROUP_RESOURCES per level/class committed.
+- Recommendation given: admin 1 first (~5-9 h at 2000-2500), then admin 0 (~1.5-2 days); launch launchers via sbatch on long.q.
