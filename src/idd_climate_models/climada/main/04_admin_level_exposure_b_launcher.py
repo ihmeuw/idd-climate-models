@@ -32,16 +32,24 @@ MEMORY_MULTIPLIER = 1
 RUNTIME_MULTIPLIER = 1
 
 # ── Per-group SLURM requests ──────────────────────────────────────────────────
-# 4A's size-class memory (3/4/5/10/29/70 G) leaves out a ~7.3 GB baseline every
-# admin 1 group holds. v2 admin 1 (workflows 590392/590614/590669, 731 sampled
-# attempts): the 3G/4G classes peaked at 7.38 GB, 5G at 8.90, 10G at 10.00,
-# 29G at 16.94; 5-6G requests were OOM-killed within 30 s. Admin 1 requests
-# use this map; classes not listed (and admin 0) keep 4A's value.
-ADMIN1_MEMORY_GB = {3: 9, 4: 9, 5: 10, 10: 12, 29: 20}
-# Groups are packed to MAX_GROUP_RUNTIME_MIN of 4A-estimated runtime, but v2
-# admin 1 groups ran at most 0.69x that estimate (p99 0.60, median 0.04).
-# Request this fraction of it; Jobmon's x1.5 retry scale covers the rest.
-RUNTIME_REQUEST_FRACTION = 0.75
+# Keyed by admin level, then 4A's size class (3/4/5/10/29/70 G): (memory GB,
+# fraction of the group's packed 4A runtime estimate to request). Groups are
+# packed to MAX_GROUP_RUNTIME_MIN of 4A-estimated runtime.
+# Timed on the v3 code (2026-10-17, 2 full groups per class per level,
+# /mnt/share/homes/mfiking/climada_4b_timing): peak GiB / runtime as a fraction
+# of the estimate:
+#   admin 0: 3G 2.3/0.01, 4G 2.3/0.02, 5G 7.8/0.05, 10G 9.7/0.15,
+#            29G 21.4/0.15, 70G 47.4/0.23
+#   admin 1: 3G 1.0/0.01, 4G 1.5/0.01, 5G 3.9/0.03, 10G 8.6/0.12, 29G 18.2/0.11
+# Memory: >= 1.25x peak (admin 0 5G and 10G classes would OOM at 4A's value;
+# admin 1 no longer holds v2's ~7.3 GB baseline); 29G/70G admin 0 kept.
+# Runtime: 3x the measured fraction, at least MIN_RUNTIME_MIN. Retries scale
+# memory x3 and runtime x2.5 (default_resource_scales below).
+GROUP_RESOURCES = {
+    0: {3: (3, 0.03), 4: (4, 0.06), 5: (10, 0.15), 10: (12, 0.45), 29: (29, 0.45), 70: (70, 0.70)},
+    1: {3: (3, 0.03), 4: (3, 0.04), 5: (5, 0.09), 10: (12, 0.36), 29: (24, 0.33)},
+}
+MIN_RUNTIME_MIN = 30
 
 CLIMADA_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output")
 SAVE_ROOT = CLIMADA_ROOT / f"stage4b_v3_admin{ADMIN_LEVEL}/"
@@ -201,16 +209,20 @@ group_meta = (
     )
 )
 # Apply multipliers after group assignment so group hashes are unaffected.
-if ADMIN_LEVEL == 1:
-    group_meta["memory_gb"] = group_meta["memory_gb"].map(lambda gb: ADMIN1_MEMORY_GB.get(gb, gb))
+level_resources = GROUP_RESOURCES[ADMIN_LEVEL]
+unknown = set(group_meta["memory_gb"]) - set(level_resources)
+if unknown:
+    raise ValueError(f"No admin {ADMIN_LEVEL} 4B resources for 4A class(es) {sorted(unknown)}")
+runtime_fraction = group_meta["memory_gb"].map(lambda gb: level_resources[gb][1])
+group_meta["memory_gb"] = group_meta["memory_gb"].map(lambda gb: level_resources[gb][0])
 group_meta["memory_gb"] = (group_meta["memory_gb"] * MEMORY_MULTIPLIER).astype(int)
 group_meta["total_runtime_min"] = (
-    group_meta["total_runtime_min"] * RUNTIME_MULTIPLIER * RUNTIME_REQUEST_FRACTION
+    group_meta["total_runtime_min"] * RUNTIME_MULTIPLIER * runtime_fraction
 )
 group_meta["runtime_slot_min"] = (
     (np.ceil(group_meta["total_runtime_min"] / 10) * 10)
     .astype(int)
-    .clip(upper=MAX_GROUP_RUNTIME_MIN)
+    .clip(lower=MIN_RUNTIME_MIN, upper=MAX_GROUP_RUNTIME_MIN)
 )
 group_meta["memory_str"] = group_meta["memory_gb"].astype(str) + "G"
 group_meta["runtime_str"] = group_meta["runtime_slot_min"].astype(str) + "m"
