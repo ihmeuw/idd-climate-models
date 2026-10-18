@@ -1421,8 +1421,11 @@ def _write_sentinel(group_hash: str) -> None:
 
 
 def main(grouped_tasks_parquet: str, group_id: int) -> None:
-    group_df = pd.read_parquet(grouped_tasks_parquet)
-    group_df = group_df[group_df["group_id"] == group_id].reset_index(drop=True)
+    # Read only this group's rows: the full list (30M+ rows) needs ~9 GB,
+    # more than most groups request, and OOM-killed every admin 1 group at 5G.
+    group_df = pd.read_parquet(
+        grouped_tasks_parquet, filters=[("group_id", "==", group_id)]
+    ).reset_index(drop=True)
 
     if group_df.empty:
         print(f"⚠️ No tasks found for group_id={group_id} in {grouped_tasks_parquet}")
