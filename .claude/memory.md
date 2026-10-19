@@ -304,3 +304,4 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   uint8 mask tried: identical outputs but no peak reduction -> not applied. Expect a few more (multi-part countries,
   trans-Atlantic storms); handle the same way. Real fix (future): per-part windows for far-apart polygon parts.
 - 4B admin 0 steady ~5.0 TB at 270; 3G class OOMs ~14% (retry 9G ok); launcher now asks 4G for that class (6516387).
+- 2026-10-19 10:30: group 166348 (MRI r1 ssp585 2053-2057 NA, NL/FR/UK) fatal -> one-off 64G (29.9 GiB peak) -> task 410700453 set D. ~6% done at 10:17, ~680-700 groups/h, ETA ~Oct 29-30 at 270.
