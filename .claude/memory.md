@@ -298,3 +298,9 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
 - 4B admin 0 launched 18:0x: sbatch 59604575 (-t 15-12, MAXC=270 ~5 TB, TIMEOUT_DAYS=15), launcher d65465b
   (shuffled task order so one limit bounds memory; Jobmon has no live per-template limit route, 404).
   ~65k job-h -> ~10 days at 270; user will raise concurrency as cluster allows (~18 GB per running group).
+- 2026-10-18 ~20:30: 4B admin 0 group 165651 FATAL (OOM 3G/9G/27G in <35 s): NA storm 18 draw 51 x Netherlands (loc 89,
+  Caribbean + Europe in one admin 0 polygon) -> 30,458 x 74,205 px 100 m window, ~30-35 GiB. 4A sizes by affected pixels.
+  Fixed by one-off sbatch (climada_logs/run_4b_group.sbatch, 64G; 29.8 GiB peak) + `jobmon task update -s D`.
+  uint8 mask tried: identical outputs but no peak reduction -> not applied. Expect a few more (multi-part countries,
+  trans-Atlantic storms); handle the same way. Real fix (future): per-part windows for far-apart polygon parts.
+- 4B admin 0 steady ~5.0 TB at 270; 3G class OOMs ~14% (retry 9G ok); launcher now asks 4G for that class (6516387).
