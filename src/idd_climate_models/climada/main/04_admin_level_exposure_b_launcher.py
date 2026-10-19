@@ -42,14 +42,15 @@ RUNTIME_MULTIPLIER = 1
 # /mnt/share/homes/mfiking/climada_4b_timing): peak GiB / runtime as a fraction
 # of the estimate:
 #   admin 0: 3G 2.3/0.01, 4G 2.3/0.02, 5G 7.8/0.05, 10G 9.7/0.15,
-#            29G 21.4/0.15, 70G 47.4/0.23
+#            29G 21.4/0.15, 70G 47.4/0.23 (in wf 640561, 14% of 3G groups
+#            hit 3 GiB, so that class asks 4G)
 #   admin 1: 3G 1.0/0.01, 4G 1.5/0.01, 5G 3.9/0.03, 10G 8.6/0.12, 29G 18.2/0.11
 # Memory: >= 1.25x peak (admin 0 5G and 10G classes would OOM at 4A's value;
 # admin 1 no longer holds v2's ~7.3 GB baseline); 29G/70G admin 0 kept.
 # Runtime: 3x the measured fraction, at least MIN_RUNTIME_MIN. Retries scale
 # memory x3 and runtime x2.5 (default_resource_scales below).
 GROUP_RESOURCES = {
-    0: {3: (3, 0.03), 4: (4, 0.06), 5: (10, 0.15), 10: (12, 0.45), 29: (29, 0.45), 70: (70, 0.70)},
+    0: {3: (4, 0.03), 4: (4, 0.06), 5: (10, 0.15), 10: (12, 0.45), 29: (29, 0.45), 70: (70, 0.70)},
     1: {3: (3, 0.03), 4: (3, 0.04), 5: (5, 0.09), 10: (12, 0.36), 29: (24, 0.33)},
 }
 MIN_RUNTIME_MIN = 30
