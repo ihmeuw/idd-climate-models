@@ -294,3 +294,7 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   Fixed (filtered read, 0.39 GiB; real group 0.81 GiB peak) and swapped in mid-run (commit above).
   Retries ran at 15G -> concurrency set to 330 (5 TB budget); background job raises to 1000 when no 15G jobs remain.
 - Stage 3 a0 NA rerun wf 640347 DONE -> stage 3 admin 0 complete.
+- 2026-10-18: 4B admin 1 wf 640362 DONE (consolidated stage4b_v3_admin1/_consolidated/storm_exposure_all.parquet 17:40).
+- 4B admin 0 launched 18:0x: sbatch 59604575 (-t 15-12, MAXC=270 ~5 TB, TIMEOUT_DAYS=15), launcher d65465b
+  (shuffled task order so one limit bounds memory; Jobmon has no live per-template limit route, 404).
+  ~65k job-h -> ~10 days at 270; user will raise concurrency as cluster allows (~18 GB per running group).
