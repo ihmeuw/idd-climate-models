@@ -12,6 +12,9 @@ parser.add_argument("--admin_level", type=int, required=True, choices=[0, 1],
                          "--admin_level passed to the main and post-processing scripts")
 parser.add_argument("--max_concurrent", type=int, default=2500,
                     help="Jobmon max_concurrently_running for the workflow")
+parser.add_argument("--timeout_days", type=float, default=12,
+                    help="Stop the Jobmon client after this long (resumable); keep it "
+                         "below the SLURM time limit of the job running the launcher")
 parser.add_argument("--dry_run", action="store_true",
                     help="Group, check sentinels and print the resource summary; "
                          "write nothing and submit nothing")
@@ -282,7 +285,12 @@ for _, config in unique_configs.iterrows():
     )
 
 # One Jobmon task per group.
-for _, grp in group_meta.iterrows():
+# Create tasks in a shuffled (seeded) order. Jobmon launches roughly in creation
+# order, and groups are numbered by memory class (largest first), so in group
+# order the first wave would be all 70G admin 0 groups. Shuffled, the running
+# mix settles at the job-hour-weighted average (~18 GB admin 0, ~4.5 GB admin 1)
+# and one workflow-wide --max_concurrent bounds total memory.
+for _, grp in group_meta.sample(frac=1, random_state=0).iterrows():
     config_key = f"{grp['runtime_str']}_1_{grp['memory_str']}"
     task = task_templates[config_key].create_task(
         name=f"CLIMADA_stage4b_admin{ADMIN_LEVEL}_group_{int(grp['group_id'])}",
@@ -341,9 +349,9 @@ print("For full information see the Jobmon GUI:")
 print(f"https://jobmon-gui.ihme.washington.edu/#/workflow/{workflow.workflow_id}")
 
 try:
-    # 12 days (the long.q limit); Jobmon's default (10 h) stopped the first
-    # stage 1 run mid-way, and v2 admin 0 4B alone took ~6 days.
-    status = workflow.run(seconds_until_timeout=12 * 24 * 3600)
+    # Jobmon's default (10 h) stopped the first stage 1 run mid-way, and v2
+    # admin 0 4B alone took ~6 days.
+    status = workflow.run(seconds_until_timeout=int(args.timeout_days * 24 * 3600))
     print(f"Workflow {workflow.workflow_id} completed with status {status}.")
 except Exception as e:
     print(f"❌ Workflow submission failed: {e}")
