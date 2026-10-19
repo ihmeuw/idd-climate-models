@@ -305,3 +305,9 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   trans-Atlantic storms); handle the same way. Real fix (future): per-part windows for far-apart polygon parts.
 - 4B admin 0 steady ~5.0 TB at 270; 3G class OOMs ~14% (retry 9G ok); launcher now asks 4G for that class (6516387).
 - 2026-10-19 10:30: group 166348 (MRI r1 ssp585 2053-2057 NA, NL/FR/UK) fatal -> one-off 64G (29.9 GiB peak) -> task 410700453 set D. ~6% done at 10:17, ~680-700 groups/h, ETA ~Oct 29-30 at 270.
+- 2026-10-19 v3 vs v2 check (scratchpad compare_stage3.py, compare_4b.py, collect_4b_a0.py):
+  stage 3 sample (25 combo-years/basin/level, all job files): PAF x pop v3/v2 0.88 (a0) / 0.84 (a1), corr 0.985/0.987,
+  total_population identical, EP lowest (0.70/0.64). 4B admin 1 full consolidated: person-storm-hours 0.906,
+  exposed 0.866, models 0.89-0.94, scenarios 0.90-0.91, EP 0.72 SI 0.62 NI 0.79 AU 1.13 NA 1.05.
+  4B admin 0 (42 finished groups, 8,610 tasks): 0.945 / 0.917, EP 0.67, AU 1.26. Consistent with stage 2 (0.74x:
+  grid fix lowers, CLIMADA pressure raises except EP).
