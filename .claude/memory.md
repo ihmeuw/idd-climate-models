@@ -311,3 +311,7 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   exposed 0.866, models 0.89-0.94, scenarios 0.90-0.91, EP 0.72 SI 0.62 NI 0.79 AU 1.13 NA 1.05.
   4B admin 0 (42 finished groups, 8,610 tasks): 0.945 / 0.917, EP 0.67, AU 1.26. Consistent with stage 2 (0.74x:
   grid fix lowers, CLIMADA pressure raises except EP).
+- 2026-10-20: Jobmon server outage (connect errors, 502, then 500 "Unknown server host et-mysql-jobmon-p01...") left
+  the admin 0 client (59604575) hung: last group start 10:43, nothing after ~12:56. 37,243/171,536 groups done.
+  scancel 59604575 at 17:48 -> resume sbatch 60620821 (long.q p0071), new workflow run 417489, 134,294 tasks;
+  no stale R tasks; 649 running by 18:21 at limit 650 (user). Per running group ~18.4-21.2 GB -> 750 ~ 15 TB.
