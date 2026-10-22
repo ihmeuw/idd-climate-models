@@ -315,3 +315,8 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   the admin 0 client (59604575) hung: last group start 10:43, nothing after ~12:56. 37,243/171,536 groups done.
   scancel 59604575 at 17:48 -> resume sbatch 60620821 (long.q p0071), new workflow run 417489, 134,294 tasks;
   no stale R tasks; 649 running by 18:21 at limit 650 (user). Per running group ~18.4-21.2 GB -> 750 ~ 15 TB.
+- 2026-10-21: admin 0 client 60620821 hung again ~13:08 (last group start 12:51; 70,323/171,536 groups done).
+  22:26 scancel -> new resume 61857920. WATCHDOG deployed: sbatch 61857976 (long.q),
+  /mnt/share/homes/mfiking/climada_logs/jobmon_watchdog.sbatch, log climada_logs/watchdog_640561.log:
+  every 10 min; restarts the resume_640561 client if no "complete (" line for 60 min AND 0 admin0 jobs in SLURM;
+  stops on client exit 0 or after 6 restarts. To stop it: scancel 61857976.
