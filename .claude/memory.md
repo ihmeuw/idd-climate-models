@@ -320,3 +320,10 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   /mnt/share/homes/mfiking/climada_logs/jobmon_watchdog.sbatch, log climada_logs/watchdog_640561.log:
   every 10 min; restarts the resume_640561 client if no "complete (" line for 60 min AND 0 admin0 jobs in SLURM;
   stops on client exit 0 or after 6 restarts. To stop it: scancel 61857976.
+- 2026-10-25: admin 0 run 418256 ended status E: 353 groups fatal (exit 1 every attempt; 334 NA): GEOS
+  TopologyException clipping Canada piece (invalid after CEA->WGS84). Fix c31ecfe (make_valid fallback, window
+  bounds only). Tests: groups 32638 (47 min, 11.2 GiB) and 24777 (70 min, 10.9 GiB) complete.
+  Watchdog fixed: done only on "status=D"; stops on status=E. Rerun: SLURM array 63716905 (353 groups,
+  24G/6h, %150, climada_logs/run_4b_group_array.sbatch, logs climada_logs/4b_a0_fix/), then finisher 63716997
+  (afterany): if all sentinels exist -> jobmon task update -s D for the 353 tasks, submit resume_640561 +
+  watchdog_640561; else writes stage4b_admin0_fix_missing.csv. Next: full admin 0 v2 comparison after post-processing.
