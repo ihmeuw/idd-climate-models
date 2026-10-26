@@ -327,3 +327,15 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   24G/6h, %150, climada_logs/run_4b_group_array.sbatch, logs climada_logs/4b_a0_fix/), then finisher 63716997
   (afterany): if all sentinels exist -> jobmon task update -s D for the 353 tasks, submit resume_640561 +
   watchdog_640561; else writes stage4b_admin0_fix_missing.csv. Next: full admin 0 v2 comparison after post-processing.
+
+## 2026-10-26: stage 4B complete, hand-off checks (scratchpad check_4b.py)
+- 4B admin 0 wf 640561 DONE 02:51 (post-processing 1/1, status=D); watchdog stopped on status=D as designed.
+- Consolidated: admin0 36,698,199 rows (937 MB), admin1 30,725,783 rows (808 MB); schema = v2 + special_region_flag.
+- Integrity both levels: 0 duplicate keys, 0 NaN/inf/negative, 0 rows outside 4A list, total_population identical
+  to v2 on matched rows and one value per (location, year); no exposure with max wind < 17; flag never set (no
+  FHS-missing sentinel rows). exposed > total_population on 0.44% (a0) / 4.86% (a1) rows vs v2 0.33% / 5.40%
+  (gridded pop vs FHS totals; median excess x1.00). Tasks without rows: a0 10, a1 972 (EP); their v2 exposure ~0%.
+- v3/v2 person-storm-hours: a0 0.954 (exposed 0.907), a1 0.906 (0.866); models 0.89-0.97; scenarios flat;
+  basins EP 0.72-0.75, SI 0.62-0.79, NI 0.79-0.84 lower; AU 1.10-1.13, NA 1.05-1.08, SP 1.18 higher.
+  Locations within +/-25%: 88.7% (a0) / 80.3% (a1) of v2 exposure; lost locations a0 3 (NI: 37, 39, 41),
+  a1 15 (inland EP/NI), <0.01% of v2.
