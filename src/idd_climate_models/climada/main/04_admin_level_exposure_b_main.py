@@ -1307,7 +1307,14 @@ def process_single_storm(
                 maxy += buffer
                 raster_bounds = box(minx, miny, maxx, maxy)
 
-                intersection = piece_wgs84.intersection(raster_bounds)
+                try:
+                    intersection = piece_wgs84.intersection(raster_bounds)
+                except shapely.errors.GEOSException:
+                    # A piece reprojected CEA -> WGS84 can come back invalid on
+                    # complex coastlines (Canada near Newfoundland: "unable to
+                    # assign free hole to a shell"). Only the population window
+                    # bounds come from this; the mask uses piece_cea.
+                    intersection = shapely.make_valid(piece_wgs84).intersection(raster_bounds)
                 intersection_cea_bounds = (
                     gpd.GeoSeries([to_pm180(intersection)], crs="EPSG:4326")
                     .to_crs("ESRI:54034")
