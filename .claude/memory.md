@@ -339,3 +339,52 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   basins EP 0.72-0.75, SI 0.62-0.79, NI 0.79-0.84 lower; AU 1.10-1.13, NA 1.05-1.08, SP 1.18 higher.
   Locations within +/-25%: 88.7% (a0) / 80.3% (a1) of v2 exposure; lost locations a0 3 (NI: 37, 39, 41),
   a1 15 (inland EP/NI), <0.01% of v2.
+
+## 2026-10-26: ERA5 feasibility for the CLIMADA pipeline (scoping only, no code changes)
+- Raw ERA5 at data/raw/era5/model/variant/historical/<var>/<grid>/<freq>, 1970-2025, grids 0.25/0.5/1.0 and "spatial" (2.0).
+- Has all 6 tc_risk inputs (same request as tc_risk_vendored/scripts/download_era5.py): sst, sp, t, q monthly (28 levels, 1000-70 hPa), u/v at 850/250 at 00/12 UTC.
+- Gaps (plumbing, not data):
+  - Coordinates: valid_time and pressure_level; drop number and expver.
+  - SST NaN over land needs the nearest-neighbour fill.
+  - The t/sst file-glob collision in util/input.py _glob_prefix.
+  - No era5 rows in the BayesPoisson time-bins table. TempestExtremes ERA5 basin counts (with IBTrACS counts) exist at tempestextremes/outputs/era5/era5/r1i1p1f1/historical/degree_0.25/basin_counts.
+  - CLIMADA stages hardcode climada/input/cmip6 and level_4_task_assignments.csv.
+- Recommendation: convert ERA5 to CMIP6 names and conventions at 1.0 deg, regrid to r360x180, and run it as model era5 / variant r1i1p1f1 / historical.
+- Next: user decides storm-count source (ERA5 TE counts binned vs IBTrACS) and scope.
+- Finest ERA5 available (all 1970-2025):
+  - 0.25 deg for every variable.
+  - Monthly for sst, sp, t and q (t and q have 28 levels).
+  - 12-hourly (00/12 UTC) for u and v at 850/250 hPa.
+  - msl is 6-hourly at 0.25 deg; its "monthly" folders actually hold 12-hourly data.
+- tc_risk uses thermo as monthly means and averages winds to daily, so finer time steps add nothing. Its land and basin masks are 0.25 deg (1440x721).
+- At 0.25 deg, compute_thermo loads t and q in full: about 14 GB per 5-year period vs about 1 GB at 1 deg. PI compute is about 16x.
+- ERA5 TempestExtremes vs IBTrACS counts, 1970-2023: global 0.80; EP 0.61, NA 0.63, NI 0.73.
+  - Ratio rises from 0.76 (1970-99) to 0.84 (2000-23).
+  - IBTrACS columns are incomplete for 2024 and zero for 2025.
+  - Read the CSV with keep_default_na=False, or NA (North Atlantic) becomes NaN.
+
+## 2026-10-26: ERA5 proposal + resolution pilot (IN PROGRESS)
+- User chose IBTrACS storm counts. Proposal doc: https://claude.ai/artifact/V3pKvXRF98peA14kd6mK15
+  - All sections are filled; "Results" under "Resolution test" is still pending.
+  - One review comment is anchored on "Generate 20 draws per basin for each arm".
+- IBTrACS counts:
+  - Built from the local file ~/climada/data/IBTrACS.ALL.v04r01.nc (2026-03-31; complete through 2025).
+  - Genesis is located with the tc_risk basin masks (land/<B>.nc, verified); lifetime max wind >= 34 kt.
+  - Counts CSV and script: /mnt/share/scratch/users/mfiking/era5_pilot/scripts/ibtracs_counts*.
+- 1970s no-wind storms (missed share): SI 73%, NI 59%. Proposed fill: the 1980-2000 share reaching 34 kt.
+- Pilot at /mnt/share/scratch/users/mfiking/era5_pilot (scripts/, logs/, arm_1.0/, arm_0.25/):
+  - Period 2015-2019; IBTrACS counts AU 9, EP 22, NA 15, NI 6, SI 10, SP 4, WP 29.
+  - prep_era5.py converts ERA5 to CMIP6 conventions:
+    - one file per year;
+    - for 1.0 deg, linear interpolation in latitude onto r360x180 (lat -89.5..89.5, lon 0..359);
+    - SST filled by nearest neighbour.
+    CDO segfaults from this env, so the conversion doesn't use it.
+  - run_pilot.py runs the vendored tc_risk with the tropical_cyclones env and PYTHONPATH=<repo>/src.
+  - pilot_step.sbatch chains the steps; job ids:
+    - 1.0 deg: prep 64155303 -> compute 64155304 -> draws 64155305 (array 0-6 = AU EP NA NI SI SP WP)
+    - 0.25 deg: prep 64155306 -> compute 64155307 -> draws 64155308
+  - compare_arms.py compares each arm with IBTrACS 2015-19 and writes compare_arms.csv.
+    - It uses intensity/data/land.nc; land/land.nc has mislabelled longitudes.
+- Next:
+  1. When the draws finish, run compare_arms.py and collect cost from the /usr/bin/time lines in the logs.
+  2. Fill "Results" in the doc (replace the "**Results:** pending..." paragraph).
