@@ -63,8 +63,35 @@ FOLDER_STRUCTURE = {
             'base': CLIMADA_OUTPUT_PATH,
             'structure': ['model', 'variant', 'scenario', 'time_period']
         }
-    }  
+    }
 }
+
+
+def set_output_root(root):
+    """Write tc_risk inputs/outputs and CLIMADA inputs/outputs under `root` instead of MODEL_ROOT
+    (root/tc_risk/{input,output}, root/climada/{input,output}). Raw data, storm counts and other
+    reference files are still read from MODEL_ROOT. Updates FOLDER_STRUCTURE in place, so every
+    module that holds it sees the new paths."""
+    global TC_RISK_PATH, TC_RISK_INPUT_PATH, TC_RISK_OUTPUT_PATH
+    global CLIMADA_PATH, CLIMADA_INPUT_PATH, CLIMADA_OUTPUT_PATH
+    root = Path(root)
+    TC_RISK_PATH = root / 'tc_risk'
+    TC_RISK_INPUT_PATH = TC_RISK_PATH / 'input'
+    TC_RISK_OUTPUT_PATH = TC_RISK_PATH / 'output'
+    CLIMADA_PATH = root / 'climada'
+    CLIMADA_INPUT_PATH = CLIMADA_PATH / 'input'
+    CLIMADA_OUTPUT_PATH = CLIMADA_PATH / 'output'
+    FOLDER_STRUCTURE['tc_risk']['input']['base'] = TC_RISK_INPUT_PATH
+    FOLDER_STRUCTURE['tc_risk']['output']['base'] = TC_RISK_OUTPUT_PATH
+    FOLDER_STRUCTURE['climada']['input']['base'] = CLIMADA_INPUT_PATH
+    FOLDER_STRUCTURE['climada']['output']['base'] = CLIMADA_OUTPUT_PATH
+
+
+# The orchestrator passes its --output_root to every task through this environment variable
+OUTPUT_ROOT_ENV = 'IDD_CLIMATE_OUTPUT_ROOT'
+import os as _os
+if _os.environ.get(OUTPUT_ROOT_ENV):
+    set_output_root(_os.environ[OUTPUT_ROOT_ENV])
 
 # ============================================================================
 # CONSTANTS

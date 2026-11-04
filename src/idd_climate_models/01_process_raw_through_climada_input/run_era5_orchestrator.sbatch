@@ -27,6 +27,12 @@ export PYTHONUNBUFFERED=1
 EXTRA=()
 [ "${DRY_RUN:-0}" = 1 ] && EXTRA+=(--dry_run)
 [ "${RESUME:-0}" = 1 ] && EXTRA+=(--allow_existing_era5_outputs)
-echo "ERA5 orchestrator on $(hostname) $(date); git $(git -C $SCRIPT_DIR rev-parse --short HEAD) $(git -C $SCRIPT_DIR status --porcelain | wc -l) uncommitted"
+# OUTPUT_ROOT: write tc_risk/ and climada/ under this folder instead of the team folder (e.g. scratch while
+# waiting for tc_risk/ write access; copy into the team folder afterwards)
+[ -n "${OUTPUT_ROOT:-}" ] && EXTRA+=(--output_root "$OUTPUT_ROOT")
+# START_YEAR / END_YEAR: only periods inside these years (e.g. START_YEAR=1970, later END_YEAR=1969)
+[ -n "${START_YEAR:-}" ] && EXTRA+=(--start_year "$START_YEAR")
+[ -n "${END_YEAR:-}" ] && EXTRA+=(--end_year "$END_YEAR")
+echo "ERA5 orchestrator on $(hostname) $(date); output root ${OUTPUT_ROOT:-team folder}; years ${START_YEAR:-1950}-${END_YEAR:-2025}; git $(git -C $SCRIPT_DIR rev-parse --short HEAD) $(git -C $SCRIPT_DIR status --porcelain | wc -l) uncommitted"
 $ORCH_PY $SCRIPT_DIR/00_orchestrator.py --data_source era5 --start_level ${START_LEVEL:-1} --end_level 4 \
   --worker_python $WORKER_PY ${EXTRA[@]+"${EXTRA[@]}"}

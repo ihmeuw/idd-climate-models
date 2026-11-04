@@ -602,3 +602,20 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   (3) DRY_RUN=1 sbatch run_era5_orchestrator.sbatch, check log; (4) sbatch run_era5_orchestrator.sbatch.
 - Resume prompt: "Full ERA5 tc_risk run is prepped on feature/mfiking/climada_no_zarr_merge (local). Check tc_risk/ write
   access and that climada/input/era5 is empty, dry-run then submit run_era5_orchestrator.sbatch, and monitor."
+
+## 2026-11-04 12:56: TE download check (Slurm 874307, wf 648389) STILL RUNNING
+- 163/260 files done, all 0775, staging empty: mslp 40/40, gh 40/40, z 20/20, u10 57/80, v10 6/80.
+- 40 tasks running; 49 Slurm TIMEOUTs at the 7 h task limit (CDS queue waits), 25 of them today; pace slowed
+  (20 files 06-12h Nov 4; last file 11:30). jobmon server gave 500/502 on heartbeats; jobmon status CLI unreliable.
+- If tasks exhaust retries, rerun the launcher (sbatch run_launcher.sbatch) - done files are skipped.
+- Watcher bclj070j3 waits for the launcher to end.
+
+## 2026-11-04: ERA5 tc_risk 1970-2025 run into SCRATCH (while waiting for tc_risk/ write access)
+- New: constants.set_output_root + env IDD_CLIMATE_OUTPUT_ROOT (tasks); orchestrator --output_root, --start_year, --end_year.
+  ERA5 Level 4 task list always covers all 16 periods (shared across year-range runs); L4 creates tasks only for run periods;
+  preflight checks only the run's periods. Launcher env: OUTPUT_ROOT, START_YEAR, END_YEAR.
+- Years are independent in tc_risk (run_tracks per year; L3 monthly), so 1970+ now and 1950-1969 later = same results.
+  Pre-1970 tc_risk does NOT depend on the count-estimate confirmation (constant counts; estimates come from seeds after).
+- Root: /mnt/share/scratch/users/mfiking/era5_tc_risk_run (~6.5 GB per period, ~75 GB for 1970+). Dry run: 12 periods, 936 tasks (840 L4).
+- Later: copy root/tc_risk/{input,output}/era5 and root/climada/input/era5 into the team folder (cp -rn, cmp), config.json
+  inside still shows scratch paths (cosmetic). Pre-1970: END_YEAR=1969 OUTPUT_ROOT=... sbatch run_era5_orchestrator.sbatch.
