@@ -7,8 +7,17 @@ import numpy as np
 import argparse
 import json
 
+import dask
+
 import idd_climate_models.constants as rfc
 from idd_climate_models.add_tc_params import add_parameters_to_dataset
+
+# Start dask workers with fork. With the default spawn, workers intermittently die at startup on the
+# cluster (multiprocessing SemLock FileNotFoundError) and the LocalCluster waits forever. Applies to every
+# LocalCluster in this process (Level 3 env wind and Level 4 draws). An explicit
+# DASK_DISTRIBUTED__WORKER__MULTIPROCESSING_METHOD environment variable still takes precedence.
+if 'DASK_DISTRIBUTED__WORKER__MULTIPROCESSING_METHOD' not in os.environ:
+    dask.config.set({'distributed.worker.multiprocessing-method': 'fork'})
 from idd_climate_models.climate_file_functions import get_track_path
 
 # Import the vendored config utilities
@@ -18,17 +27,24 @@ TC_RISK_REPO_ROOT_DIR = rfc.TC_RISK_REPO_ROOT_DIR
 repo_name = rfc.repo_name
 package_name = rfc.package_name
 
-# Cache for time bins dataframe to avoid re-reading on every call
+# Cache for time bins dataframes (one per data source) to avoid re-reading on every call
 _TIME_BINS_WIDE_DF_CACHE = None
+_ERA5_TIME_BINS_WIDE_DF_CACHE = None
 
 
-def _load_time_bins_wide_df():
+def _load_time_bins_wide_df(data_source='cmip6'):
     """Load and cache the time bins wide dataframe.
-    
-    Tries to load the chunked wide file (max_bin_5) first if it exists,
+
+    ERA5 reads its own table (constant IBTrACS counts per basin, rfc.ERA5_TIME_BINS_WIDE_DF_PATH).
+    CMIP6 tries the chunked wide file (max_bin_5) first if it exists,
     otherwise falls back to the original wide file.
     """
-    global _TIME_BINS_WIDE_DF_CACHE
+    global _TIME_BINS_WIDE_DF_CACHE, _ERA5_TIME_BINS_WIDE_DF_CACHE
+    if data_source.lower() == 'era5':
+        if _ERA5_TIME_BINS_WIDE_DF_CACHE is None:
+            print(f"Loading ERA5 storm counts from {rfc.ERA5_TIME_BINS_WIDE_DF_PATH}")
+            _ERA5_TIME_BINS_WIDE_DF_CACHE = pd.read_csv(rfc.ERA5_TIME_BINS_WIDE_DF_PATH)
+        return _ERA5_TIME_BINS_WIDE_DF_CACHE
     if _TIME_BINS_WIDE_DF_CACHE is None:
         # Try loading the chunked wide file first (created by get_time_bins_path with max_duration=5)
         chunked_wide_path = rfc.TIME_BINS_WIDE_DF_PATH.parent / 'bayespoisson_time_bins_wide_max_bin_5.csv'
@@ -42,7 +58,7 @@ def _load_time_bins_wide_df():
     return _TIME_BINS_WIDE_DF_CACHE
 
 
-def get_tracks_per_year(model, variant, scenario, time_period, basin):
+def get_tracks_per_year(model, variant, scenario, time_period, basin, data_source='cmip6'):
     """
     Look up tracks_per_year (int_storms) from the time_bins_wide CSV.
 
@@ -59,7 +75,7 @@ def get_tracks_per_year(model, variant, scenario, time_period, basin):
     Raises:
         ValueError: If no matching row is found in the time bins file
     """
-    df = _load_time_bins_wide_df()
+    df = _load_time_bins_wide_df(data_source)
 
     # Parse time_period to get start_year and end_year
     start_year, end_year = map(int, time_period.split('-'))
@@ -128,11 +144,17 @@ def create_tc_risk_config_dict(args):
         variant=args.variant,
         scenario=args.scenario,
         time_period=args.time_period,
-        basin=args.basin
+        basin=args.basin,
+        data_source=args.data_source
     )
     
     # Create config using helper
-    dataset_type = 'GCM' if args.data_source.lower() == 'cmip6' else 'ERA5'
+    # ERA5 runs in tc_risk's own ERA5 mode unless it was converted to CMIP6 conventions
+    # in 02_process_variable.py (rfc.ERA5_INPUT_MODE == 'converted'), which runs in GCM mode
+    if args.data_source.lower() == 'era5' and rfc.ERA5_INPUT_MODE == 'native':
+        dataset_type = 'ERA5'
+    else:
+        dataset_type = 'GCM'
     
     config_dict = create_tc_risk_config(
         model=args.model,

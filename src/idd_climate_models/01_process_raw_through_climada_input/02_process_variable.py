@@ -2,7 +2,11 @@
 Process a single variable for a given model/variant/scenario/time_period.
 
 This script:
+  ERA5 with rfc.ERA5_INPUT_MODE == 'native' (default): only stages the yearly files for
+  tc_risk's ERA5 mode (two coordinate renames, see stage_era5_native) and stops.
+  Otherwise:
   1. Finds all raw files for the variable that overlap with the time period
+     (ERA5 'converted' mode: reads the yearly files and converts them to CMIP6 conventions)
   2. Reads them (lazy loading)
   3. Clips to the time period years
   4. Optionally regrids to target grid (r360x180)
@@ -12,6 +16,8 @@ This script:
 Usage:
   python 02_process_variable.py --model MRI-ESM2-0 --variant r2i1p1f1 --scenario historical \
       --time_period 1970-1999 --variable tos --grid gn --frequency Omon --data_source cmip6
+  python 02_process_variable.py --model ERA5 --variant r1i1p1f1 --scenario historical \
+      --time_period 1950-1954 --variable tos --grid 1.0 --frequency Omon --data_source era5
 """
 
 import argparse
@@ -174,6 +180,100 @@ def get_output_filename(args, grid=None):
     )
     return target_dir, output_filename
 
+# ============================================================================
+# ERA5 STAGING (native, default) AND ERA5 TO CMIP6 CONVERSION (converted)
+# ============================================================================
+
+# Task (CMIP6) variable: (ERA5 variable, ERA5 raw frequency folder)
+ERA5_VARIABLES = rfc.ERA5_RAW_VARIABLES
+
+
+def find_era5_years(args, start_year, end_year):
+    """Return the ERA5 variable, raw frequency folder and the yearly raw files for the period (exits if any is missing)."""
+    era5_var, era5_freq = ERA5_VARIABLES[args.variable]
+    raw_dir = (
+        rfc.RAW_DATA_PATH / 'era5' / 'model' / 'variant' / args.scenario /
+        era5_var / f"degree_{args.grid}" / era5_freq
+    )
+    years = range(start_year, end_year + 1)
+    missing = [y for y in years if not (raw_dir / f"era5_{era5_var}_{era5_freq}_{y}.nc").exists()]
+    if missing:
+        print(f"ERROR: Missing ERA5 years in {raw_dir}: {missing}")
+        sys.exit(1)
+    print(f"Found {len(years)} ERA5 files in {raw_dir}")
+    return era5_var, era5_freq, {y: raw_dir / f"era5_{era5_var}_{era5_freq}_{y}.nc" for y in years}
+
+
+def stage_era5_native(args, start_year, end_year, target_dir):
+    """Stage ERA5 yearly files for tc_risk's own ERA5 mode (rfc.ERA5_INPUT_MODE == 'native').
+
+    tc_risk's ERA5 var_keys read the ERA5 names directly (sst, sp, t, q, u, v, latitude, longitude),
+    hPa levels and north-to-south latitude, and it opens one file per year. Only two coordinate
+    names differ between the CDS netCDF downloads and what tc_risk expects:
+      valid_time     -> time            (tc_risk reads ds['time'])
+      pressure_level -> isobaricInhPa   (tc_risk's ERA5 'lvl' key, from the GRIB naming)
+    SST over land (NaN in ERA5) is filled from the nearest ocean cell, the same fill CMIP6 tos gets,
+    so ERA5 and CMIP6 runs treat coasts alike (tc_risk would otherwise read land SST as 0 and give
+    zero potential intensity there). No merging, regridding or other filling. File names carry the
+    experiment prefix and '_<var>_' so tc_risk's file search finds them:
+    <model>_<scenario>_<variant>_<var>_<freq>_<year>.nc
+    """
+    era5_var, era5_freq, raw_files = find_era5_years(args, start_year, end_year)
+    staged = []
+    for year, raw_file in raw_files.items():
+        out = target_dir / f"{args.model}_{args.scenario}_{args.variant}_{era5_var}_{era5_freq}_{year}.nc"
+        if out.exists():
+            print(f"  exists, kept: {out.name}")
+            staged.append(out)
+            continue
+        ds = xr.open_dataset(raw_file, drop_variables=['number', 'expver'])
+        ds = ds.rename({'valid_time': 'time'})
+        if 'pressure_level' in ds.dims:
+            ds = ds.rename({'pressure_level': 'isobaricInhPa'})
+        if era5_var == 'sst':
+            ds['sst'] = ds['sst'].copy(data=fill_nans_nearest(ds['sst'].values))
+        tmp = out.with_suffix('.nc.tmp')
+        ds.to_netcdf(tmp)
+        ds.close()
+        os.chmod(tmp, 0o775)
+        os.replace(tmp, out)   # the final name only appears once the file is complete
+        print(f"  wrote {out.name}")
+        staged.append(out)
+    return staged
+
+
+def convert_era5_years(args, start_year, end_year, tmp_dir):
+    """Convert the ERA5 yearly files for the time period to CMIP6 conventions
+    (rfc.ERA5_INPUT_MODE == 'converted').
+
+    Renames the variable and coordinates, drops ERA5's extra coordinates, converts
+    pressure levels to Pa and orders latitude south to north. Regridding and NaN
+    filling are left to the same steps CMIP6 goes through.
+
+    Returns the converted yearly files (written to tmp_dir) in time order.
+    """
+    era5_var, era5_freq, raw_files = find_era5_years(args, start_year, end_year)
+
+    converted = []
+    for year in raw_files:
+        ds = xr.open_dataset(raw_files[year], drop_variables=['number', 'expver'])
+        ds = ds.rename({'valid_time': 'time', 'latitude': 'lat', 'longitude': 'lon', era5_var: args.variable})
+        if 'pressure_level' in ds.dims:
+            ds = ds.rename({'pressure_level': 'plev'})
+            ds = ds.assign_coords(plev=ds.plev * 100.0)
+            ds.plev.attrs = {'units': 'Pa', 'standard_name': 'air_pressure', 'axis': 'Z', 'positive': 'down'}
+        ds = ds.sortby('lat')
+        ds.lat.attrs = {'units': 'degrees_north', 'standard_name': 'latitude', 'axis': 'Y'}
+        ds.lon.attrs = {'units': 'degrees_east', 'standard_name': 'longitude', 'axis': 'X'}
+        ds[args.variable] = ds[args.variable].astype('float32')
+
+        out = tmp_dir / f"tmp_era5_{args.variable}_{year}.nc"
+        ds.to_netcdf(out)
+        ds.close()
+        converted.append(out)
+    return converted
+
+
 def run_cdo(command):
     """Helper to run CDO commands and check for errors."""
     try:
@@ -202,6 +302,17 @@ def main():
     start_time = datetime.now()
     start_year, end_year = map(int, args.time_period.split('-'))
 
+    if args.data_source == 'era5' and rfc.ERA5_INPUT_MODE == 'native':
+        # tc_risk reads ERA5 in its own ERA5 mode: stage the yearly files, nothing else
+        target_dir = (rfc.TC_RISK_INPUT_PATH / args.data_source / args.model / args.variant /
+                      args.scenario / args.time_period)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        print(f"Staging ERA5 {args.variable} for tc_risk's ERA5 mode in {target_dir}")
+        staged = stage_era5_native(args, start_year, end_year, target_dir)
+        elapsed = (datetime.now() - start_time).total_seconds()
+        print(f"SUCCESS: Staged {len(staged)} files in {elapsed:.1f}s")
+        return
+
     # Output Paths
     target_dir, output_filename = get_output_filename(args) # Use your existing func
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -215,8 +326,13 @@ def main():
     tmp_regridded = target_dir / f"tmp_regrid_{args.variable}.nc"
 
     # 1. Find Files
-    raw_dir = rfc.RAW_DATA_PATH / args.data_source / args.model / args.variant / args.scenario / args.variable / args.grid / args.frequency
-    raw_files = find_overlapping_files(raw_dir, start_year, end_year, args.frequency) # Use your existing func
+    if args.data_source == 'era5':
+        # ERA5 raw files use ERA5 names; convert them first and merge the converted files
+        print(f"Step 0: Converting ERA5 to CMIP6 conventions...")
+        raw_files = convert_era5_years(args, start_year, end_year, target_dir)
+    else:
+        raw_dir = rfc.RAW_DATA_PATH / args.data_source / args.model / args.variant / args.scenario / args.variable / args.grid / args.frequency
+        raw_files = find_overlapping_files(raw_dir, start_year, end_year, args.frequency) # Use your existing func
 
     print(f"Found {len(raw_files)} files. Starting CDO pipeline...")
 
@@ -308,7 +424,8 @@ def main():
         print(f"  ! Warning: Could not set permissions: {e}")
 
     # 7. CLEANUP
-    for tmp in [tmp_merged, tmp_regridded]:
+    era5_converted = raw_files if args.data_source == 'era5' else []
+    for tmp in [tmp_merged, tmp_regridded] + era5_converted:
         if tmp.exists():
             tmp.unlink()
     

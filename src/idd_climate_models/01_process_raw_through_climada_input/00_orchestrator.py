@@ -9,6 +9,11 @@ This script creates a single Jobmon workflow with 4 levels:
 
 Time periods are model/variant/scenario-specific, loaded from the BayesPoisson
 changepoint detection results in time_bins.csv.
+
+ERA5 (--data_source era5): 5-year periods 1950-2025 and constant IBTrACS storm counts from
+rfc.ERA5_TIME_BINS_DF_PATH, raw files checked per year instead of the CMIP6 validation, nothing is
+deleted, and the Level 4 task list is written to CLIMADA_INPUT_PATH/era5 (never replaced). Run:
+  python 00_orchestrator.py --data_source era5 --start_level 1 --end_level 4 --worker_python <env>/bin/python
 """
 
 import sys
@@ -42,12 +47,14 @@ TIME_BINS_DF_PATH = rfc.TIME_BINS_DF_PATH
 hard_coded_level_4_memory = "35G"
 # hard_coded_level_4_dask_memory = "30G"
 hard_coded_level_4_dask_memory = hard_coded_level_4_memory
+ERA5_LEVEL_4_MEMORY = "12G"  # job memory and dask total for ERA5 Level 4 (10 draws per task)
 
 BUFFER = 0.2
 project = "proj_rapidresponse"
 queue = 'all.q'
-# Script locations
-SCRIPT_ROOT = rfc.REPO_ROOT / repo_name / "src" / package_name / "01_process_raw_through_climada_input"
+# Script locations: the step scripts next to this orchestrator, i.e. the repo it is run from
+SCRIPT_ROOT = Path(__file__).resolve().parent
+SRC_ROOT = SCRIPT_ROOT.parents[1]  # <repo>/src, put on PYTHONPATH for the workers
 
 # Configuration
 DATA_SOURCE = "cmip6"
@@ -64,6 +71,41 @@ DELETE_EXISTING_FOLDERS = True
 
 DRY_RUN = False
 
+# Command-line overrides (defaults are the values above), e.g. the ERA5 run:
+#   python 00_orchestrator.py --data_source era5 --start_level 1 --end_level 4 --worker_python <env>/bin/python
+import argparse
+_parser = argparse.ArgumentParser(description="TC-risk pipeline orchestrator")
+_parser.add_argument("--data_source", default=DATA_SOURCE, choices=["cmip6", "era5"])
+_parser.add_argument("--start_level", type=int, default=STARTING_LEVEL)
+_parser.add_argument("--end_level", type=int, default=ENDING_LEVEL)
+_parser.add_argument("--worker_python", default="python",
+                     help="Python the Slurm tasks run with (default: 'python' on the task's PATH)")
+_parser.add_argument("--dry_run", action="store_true", default=DRY_RUN)
+_parser.add_argument("--allow_existing_era5_outputs", action="store_true",
+                     help="ERA5 from Level 1: run even if CLIMADA input track files already exist (resuming a run)")
+_args = _parser.parse_args()
+DATA_SOURCE = _args.data_source
+STARTING_LEVEL = _args.start_level
+ENDING_LEVEL = _args.end_level
+DRY_RUN = _args.dry_run
+# Every task command starts with this: the chosen python, with this repo's src importable
+PYTHON_CMD = f"env PYTHONPATH={SRC_ROOT} {_args.worker_python}"
+
+IS_ERA5 = DATA_SOURCE == "era5"
+level4_assignments_df = None  # set by STEP 4C when Level 1 runs
+if IS_ERA5:
+    # Never delete for ERA5: the team tc_risk/climada folders are only ever added to
+    DELETE_EXISTING_FOLDERS = False
+    # Level 4 skips draws whose CLIMADA input track file already exists, so a fresh run must start empty
+    if STARTING_LEVEL <= 1 and not _args.allow_existing_era5_outputs:
+        _existing = sorted((rfc.CLIMADA_INPUT_PATH / DATA_SOURCE).glob("*/*/*/*/*/tracks_*.nc"))
+        if _existing:
+            print(f"ERROR: {len(_existing)} ERA5 track files already exist under {rfc.CLIMADA_INPUT_PATH / DATA_SOURCE}, "
+                  f"e.g. {_existing[0]}")
+            print("Level 4 would count them as finished draws. Remove them by hand, or pass "
+                  "--allow_existing_era5_outputs to resume a run.")
+            sys.exit(1)
+
 # Validation configuration
 INPUT_DATA_TYPE = "data"
 INPUT_IO_TYPE = "raw"
@@ -77,13 +119,21 @@ print("=" * 80)
 print("STEP 1: Loading time bins from BayesPoisson changepoint detection")
 print("=" * 80)
 
-# Get appropriate time bins file (chunked if MAX_PERIOD_DURATION is set)
-time_bins_path = get_time_bins_path(MAX_PERIOD_DURATION)
-time_bins_df = pd.read_csv(time_bins_path)
+if IS_ERA5:
+    # ERA5: 5-year periods 1950-2025 with a constant IBTrACS count per basin (00_create_era5_storm_counts.py),
+    # limited to the resolutions in the run
+    time_bins_path = rfc.ERA5_TIME_BINS_DF_PATH
+    time_bins_df = pd.read_csv(time_bins_path)
+    time_bins_df = time_bins_df[time_bins_df['variant'].isin(rfc.ERA5_RUN_VARIANTS)]
+    print(f"ERA5 time bins from {time_bins_path} (variants {rfc.ERA5_RUN_VARIANTS})")
+else:
+    # Get appropriate time bins file (chunked if MAX_PERIOD_DURATION is set)
+    time_bins_path = get_time_bins_path(MAX_PERIOD_DURATION)
+    time_bins_df = pd.read_csv(time_bins_path)
 
-# Filter to BayesPoisson method only (already filtered if using chunked file)
-if MAX_PERIOD_DURATION is None:
-    time_bins_df = time_bins_df[time_bins_df['method'] == 'BayesPoisson']
+    # Filter to BayesPoisson method only (already filtered if using chunked file)
+    if MAX_PERIOD_DURATION is None:
+        time_bins_df = time_bins_df[time_bins_df['method'] == 'BayesPoisson']
 
 # Get unique (model, variant, scenario, time_period) combinations
 time_bins_df['time_period'] = time_bins_df['start_year'].astype(str) + '-' + time_bins_df['end_year'].astype(str)
@@ -117,7 +167,30 @@ rerun_set = set()
 # STAGE 2: VALIDATE RAW DATA (Only needed if Level 1 or 2 will run)
 # ============================================================================
 
-if STARTING_LEVEL <= 2:
+if STARTING_LEVEL <= 2 and IS_ERA5:
+    print("\n" + "=" * 80)
+    print("STEP 2: Checking ERA5 raw files (one file per variable per year)")
+    print("=" * 80)
+    # The CMIP6 validation does not know the ERA5 layout; check every yearly file the run needs instead
+    input_complete_model_variants = []
+    variable_detail_map = {}
+    for variant in rfc.ERA5_RUN_VARIANTS:
+        grid = rfc.ERA5_VARIANT_GRIDS[variant]
+        years = range(int(time_bins_df['start_year'].min()), int(time_bins_df['end_year'].max()) + 1)
+        missing = []
+        for variable in rfc.VARIABLES[DATA_SOURCE]:
+            era5_var, era5_freq = rfc.ERA5_RAW_VARIABLES[variable]
+            raw_dir = RAW_DATA_PATH / 'era5' / 'model' / 'variant' / 'historical' / era5_var / f"degree_{grid}" / era5_freq
+            missing += [f"{era5_var} {y}" for y in years if not (raw_dir / f"era5_{era5_var}_{era5_freq}_{y}.nc").exists()]
+            variable_detail_map[(rfc.ERA5_MODEL, variant, 'historical', variable)] = {
+                'grid': grid, 'frequency': rfc.ERA5_FREQUENCIES[variable], 'raw_files': []}
+        if missing:
+            print(f"  {variant}: {len(missing)} raw files missing, e.g. {missing[:5]} -> variant skipped")
+        else:
+            print(f"  {variant}: all {len(rfc.VARIABLES[DATA_SOURCE])} variables x {len(years)} years present")
+            input_complete_model_variants.append((rfc.ERA5_MODEL, variant))
+
+elif STARTING_LEVEL <= 2:
     print("\n" + "=" * 80)
     print("STEP 2: Validating raw data completeness")
     print("=" * 80)
@@ -372,12 +445,27 @@ if STARTING_LEVEL <= 1 and ENDING_LEVEL >= 1:
     
     # Save to file
     assignments_df = pd.DataFrame(assignments)
-    output_file = TC_RISK_INPUT_PATH / DATA_SOURCE / "level_4_task_assignments.csv"
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    assignments_df.to_csv(output_file, index=False)
+    if IS_ERA5:
+        # ERA5: write where Level 4 reads it (CLIMADA_INPUT_PATH), and never replace an existing list
+        output_file = rfc.CLIMADA_INPUT_PATH / DATA_SOURCE / "level_4_task_assignments.csv"
+        if output_file.exists():
+            existing = pd.read_csv(output_file, keep_default_na=False)
+            if not existing.equals(assignments_df):
+                print(f"\nERROR: {output_file} exists with different assignments; left as is. "
+                      f"Remove it by hand to regenerate.")
+                sys.exit(1)
+            print(f"\nTask assignments already exist and match: {output_file}")
+    else:
+        output_file = TC_RISK_INPUT_PATH / DATA_SOURCE / "level_4_task_assignments.csv"
+    level4_assignments_df = assignments_df  # Level 4 uses these directly (also in a dry run)
+    if DRY_RUN and IS_ERA5:
+        print(f"\nDRY RUN: would write {output_file}")
+    elif not output_file.exists() or not IS_ERA5:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        assignments_df.to_csv(output_file, index=False)
     
     total_tasks = assignments_df['task_id'].nunique()
-    print(f"\n✅ Created task assignments file:")
+    print(f"\n✅ Task assignments{' (not written: dry run)' if DRY_RUN and IS_ERA5 else ' file'}:")
     print(f"   File: {output_file}")
     print(f"   Total tasks: {total_tasks}")
     print(f"   Total rows: {len(assignments_df)}")
@@ -420,14 +508,14 @@ draw_status_template = tool.get_task_template(
         "queue": queue, "project": project,
     },
     command_template=(
-        "python {script_root}/00_create_draw_status_file.py "
+        "{python_cmd} {script_root}/00_create_draw_status_file.py "
         "--data_source {{data_source}} "
         "--model {{model}} "
         "--variant {{variant}} "
         "--scenario {{scenario}} "
         "--time_period {{time_period}} "
         "--basin {{basin}} "
-    ).format(script_root=SCRIPT_ROOT),
+    ).format(script_root=SCRIPT_ROOT, python_cmd=PYTHON_CMD),
     node_args=["data_source", "model", "variant", "scenario", "time_period", "basin"],
 )
 
@@ -440,11 +528,11 @@ task_assignment_template = tool.get_task_template(
         "queue": queue, "project": project,
     },
     command_template=(
-        "python {script_root}/00_create_level_4_task_assignments.py "
+        "{python_cmd} {script_root}/00_create_level_4_task_assignments.py "
         "--data_source {{data_source}} "
         "--draws_per_batch {{draws_per_batch}} "
         "--max_period_duration {{max_period_duration}} "
-    ).format(script_root=SCRIPT_ROOT),
+    ).format(script_root=SCRIPT_ROOT, python_cmd=PYTHON_CMD),
     node_args=["data_source", "draws_per_batch", "max_period_duration"],
 )
 
@@ -460,13 +548,13 @@ folder_template = tool.get_task_template(
         "queue": queue, "project": project,
     },
     command_template=(
-        "python {script_root}/01_create_folders.py "
+        "{python_cmd} {script_root}/01_create_folders.py "
         "--data_source {{data_source}} "
         "--model {{model}} "
         "--variant {{variant}} "
         "--scenario {{scenario}} "
         "--time_period {{time_period}} "
-    ).format(script_root=SCRIPT_ROOT),
+    ).format(script_root=SCRIPT_ROOT, python_cmd=PYTHON_CMD),
     node_args=["data_source", "model", "variant", "scenario", "time_period"],
 )
 
@@ -479,7 +567,7 @@ process_variable_template = tool.get_task_template(
         "queue": queue, "project": project,
     },
     command_template=(
-        "python {script_root}/02_process_variable.py "
+        "{python_cmd} {script_root}/02_process_variable.py "
         "--data_source {{data_source}} "
         "--model {{model}} "
         "--variant {{variant}} "
@@ -488,7 +576,7 @@ process_variable_template = tool.get_task_template(
         "--variable {{variable}} "
         "--grid {{grid}} "
         "--frequency {{frequency}} "
-    ).format(script_root=SCRIPT_ROOT),
+    ).format(script_root=SCRIPT_ROOT, python_cmd=PYTHON_CMD),
     node_args=["data_source", "model", "variant", "scenario", "time_period", "variable", "grid", "frequency"],
 )
 
@@ -501,13 +589,13 @@ global_run_template = tool.get_task_template(
         "queue": queue, "project": project,
     },
     command_template=(
-        "python {script_root}/04_run_global_tc_risk.py "
+        "{python_cmd} {script_root}/04_run_global_tc_risk.py "
         "--data_source {{data_source}} "
         "--model {{model}} "
         "--variant {{variant}} "
         "--scenario {{scenario}} "
         "--time_period {{time_period}} "
-    ).format(script_root=SCRIPT_ROOT),
+    ).format(script_root=SCRIPT_ROOT, python_cmd=PYTHON_CMD),
     node_args=["data_source", "model", "variant", "scenario", "time_period"],
 )
 
@@ -523,11 +611,11 @@ basin_run_template = tool.get_task_template(
         "project": project,
     },
     command_template=(
-        "python {script_root}/05_run_basin_tc_risk.py "
+        "{python_cmd} {script_root}/05_run_basin_tc_risk.py "
         "--data_source {{data_source}} "
         "--task_id {{task_id}} "
         "--total_memory {{total_memory}} "
-    ).format(script_root=SCRIPT_ROOT),
+    ).format(script_root=SCRIPT_ROOT, python_cmd=PYTHON_CMD),
     node_args=["data_source", "task_id", "total_memory"],
 )
 
@@ -662,7 +750,11 @@ if STARTING_LEVEL <= 2:
                 grid = details['grid']
                 frequency = details['frequency']
 
-                resources = get_level2_resources(time_period_str, variable, frequency)
+                if IS_ERA5:
+                    # Native ERA5 staging only copies yearly files (test: <=1 min, <0.7 GB per variable)
+                    resources = {"memory": "4G", "cores": 1, "runtime": "30m"}
+                else:
+                    resources = get_level2_resources(time_period_str, variable, frequency)
 
                 process_task = process_variable_template.create_task(
                     compute_resources={
@@ -708,7 +800,11 @@ if STARTING_LEVEL <= 3 and ENDING_LEVEL >= 3:
         time_period_str = task_info['time_period']
         mvst_key = (model_name, variant_name, scenario_name, time_period_str)
 
-        resources = get_level3_resources(time_period_str)
+        if IS_ERA5:
+            # Test at 1.0 deg, 5-year period: 3 min, 1.6 GB
+            resources = {"memory": "10G", "cores": rfc.tc_risk_n_procs + 1, "runtime": "30m"}
+        else:
+            resources = get_level3_resources(time_period_str)
 
         global_task = global_run_template.create_task(
             compute_resources={
@@ -738,8 +834,10 @@ if STARTING_LEVEL <= 3 and ENDING_LEVEL >= 3:
 if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
     # Check if level_4_task_assignments.csv exists
     level_4_task_assignments_path = rfc.CLIMADA_INPUT_PATH / DATA_SOURCE / "level_4_task_assignments.csv"
-    
-    if not level_4_task_assignments_path.exists():
+
+    if IS_ERA5 and level4_assignments_df is not None:
+        pass  # made by STEP 4C in this run
+    elif not level_4_task_assignments_path.exists():
         print(f"\n⚠️  ERROR: level_4_task_assignments.csv not found at {level_4_task_assignments_path}")
         print("\nLevel 4 now requires task assignments. You have two options:")
         print("  1. Run orchestrator with STARTING_LEVEL=0 first to create draw status files and task assignments")
@@ -753,7 +851,10 @@ if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
     print(f"\nUsing task assignments from {level_4_task_assignments_path}")
     
     # Read task assignments CSV to determine resources per task
-    df_assignments = pd.read_csv(level_4_task_assignments_path, keep_default_na=False)
+    if IS_ERA5 and level4_assignments_df is not None:
+        df_assignments = level4_assignments_df
+    else:
+        df_assignments = pd.read_csv(level_4_task_assignments_path, keep_default_na=False)
     total_tasks = df_assignments['task_id'].nunique()
     print(f"Total task IDs in assignments: {total_tasks}")
     
@@ -790,6 +891,10 @@ if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
             'cores': rfc.tc_risk_n_procs + 1,
             'runtime': '2h',
         }
+        if IS_ERA5:
+            # Test at 1.0 deg: ~50 s per draw, <2 GB for 2 draws (pilot: 4.3 GB for 20 draws)
+            resources['memory'] = ERA5_LEVEL_4_MEMORY
+            resources['runtime'] = '1h'
 
         basin_task = basin_run_template.create_task(
             compute_resources={
@@ -801,7 +906,7 @@ if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
             },
             data_source=DATA_SOURCE,
             task_id=str(task_id),
-            total_memory=hard_coded_level_4_dask_memory,
+            total_memory=ERA5_LEVEL_4_MEMORY if IS_ERA5 else hard_coded_level_4_dask_memory,
         )
         all_tasks.append(basin_task)
         

@@ -19,6 +19,13 @@ CLIMADA_INPUT_PATH = CLIMADA_PATH / "input"
 CLIMADA_OUTPUT_PATH = CLIMADA_PATH / "output"
 TIME_BINS_DF_PATH = Path(MODEL_ROOT) / 'tempestextremes/outputs/cmip6/bayespoisson_time_bins.csv'
 TIME_BINS_WIDE_DF_PATH = Path(MODEL_ROOT) / 'tempestextremes/outputs/cmip6/bayespoisson_time_bins_wide.csv'
+# ERA5 storm counts: constant per basin from official IBTrACS (made by 00_create_era5_storm_counts.py)
+STORM_COUNTS_PATH = Path(MODEL_ROOT) / 'storm_counts'
+ERA5_TIME_BINS_DF_PATH = STORM_COUNTS_PATH / 'era5' / 'era5_time_bins_max_bin_5.csv'
+ERA5_TIME_BINS_WIDE_DF_PATH = STORM_COUNTS_PATH / 'era5' / 'era5_time_bins_wide_max_bin_5.csv'
+# How tc_risk reads ERA5: 'native' = tc_risk's own ERA5 mode (dataset_type 'ERA5', ERA5 names and grid);
+# 'converted' = ERA5 converted to CMIP6 conventions in 02_process_variable.py and run in GCM mode.
+ERA5_INPUT_MODE = 'native'
 
 repo_name = "idd-climate-models"
 package_name = "idd_climate_models"
@@ -67,7 +74,23 @@ NUM_DRAWS = 100
 
 SCENARIOS = ["historical", "ssp126", "ssp245", "ssp585"]
 VARIABLES = {
-    "cmip6": ["ua", "va", "tos", "psl", "hus", "ta"]
+    "cmip6": ["ua", "va", "tos", "psl", "hus", "ta"],
+    # ERA5 uses the same task names (02_process_variable.ERA5_VARIABLES maps them to sst, sp, t, q, u, v)
+    "era5": ["ua", "va", "tos", "psl", "hus", "ta"],
+}
+# ERA5 run settings (raw: RAW_DATA_PATH/era5/model/variant/historical/<era5 var>/degree_<grid>/<freq>/)
+ERA5_MODEL = "ERA5"
+ERA5_VARIANT_GRIDS = {"deg1p0": "1.0", "deg0p25": "0.25"}   # variant -> raw grid folder (degree_<grid>)
+ERA5_RUN_VARIANTS = ["deg1p0"]                              # resolutions in the run (pilot chose 1.0 deg)
+ERA5_FREQUENCIES = {"tos": "Omon", "psl": "Amon", "ta": "Amon", "hus": "Amon", "ua": "day", "va": "day"}
+# Task variable -> (ERA5 variable, ERA5 raw frequency folder)
+ERA5_RAW_VARIABLES = {
+    "tos": ("sst", "monthly"),
+    "psl": ("sp", "monthly"),   # surface pressure; tc_risk's ERA5 'mslp' key is sp
+    "ta": ("t", "monthly"),
+    "hus": ("q", "monthly"),
+    "ua": ("u", "daily"),       # 00 and 12 UTC
+    "va": ("v", "daily"),
 }
 START_YEAR = {
     "historical": 1970,

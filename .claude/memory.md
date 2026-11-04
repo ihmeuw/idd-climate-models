@@ -388,3 +388,217 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
 - Next:
   1. When the draws finish, run compare_arms.py and collect cost from the /usr/bin/time lines in the logs.
   2. Fill "Results" in the doc (replace the "**Results:** pending..." paragraph).
+
+### 2026-10-26 ~23:00 ERA5 pilot: hung draws fixed and resubmitted
+- 1.0 draws: EP and SI finished (20 draws each, ~45 s per draw, 14-17 min per job, 4.3 GB).
+  The other 12 tasks (1.0: AU NA NI SP WP; 0.25: all 7) hung for 1.5-3 h: dask spawn workers died
+  at startup (SemLock._rebuild FileNotFoundError) and the cluster waited forever.
+- 0.25 prep done (ua/va ~17 min, 37 GB); 0.25 compute 64155307 done in 49 min, 48.6 GB MaxRSS.
+- Fix: run_pilot.py start_cluster() waits for all workers (300 s), retries up to 3 times, per-job local_directory.
+- Cancelled hung tasks; resubmitted 1.0 draws 64224916 (array 0,2,3,5,6) and 0.25 draws 64224922 (0-6).
+- Next: confirm the clusters come up, wait for the draws, run compare_arms.py on both arms, fill doc Results, recommend a resolution.
+
+### 2026-10-26 23:20 ERA5 pilot: status when user stepped away
+- 1.0 draws done: AU NI SP WP (64224916, ~30-50 s per draw), EP SI (64155305). NA hung again on node p0264
+  inside the LocalCluster constructor; start_cluster now starts with 0 workers, scales up, and times out.
+  NA resubmitted as 64230788 with --exclude=gen-slurm-sarchive-p0264.
+- 0.25 draws 64224922 (array 0-6) all running cleanly, ~100-250 s per draw; expected done ~00:15-00:45 Oct 27.
+- Background waiter b2uycfap0 (session-bound) runs compare_arms.py 1.0 0.25 when no era5p_draw jobs remain.
+- If the session died: check squeue, then run
+  PYTHONPATH=<repo>/src /mnt/share/code/mfiking/miniconda3/envs/tropical_cyclones/bin/python /mnt/share/scratch/users/mfiking/era5_pilot/scripts/compare_arms.py 1.0 0.25
+  then fill the doc Results (doc e324892e-317f-4992-9364-e94c1b82897c, replace "**Results:** pending...") and recommend a resolution.
+- Resume prompt: "Resume the ERA5 resolution pilot: check the draw jobs, run compare_arms.py on both arms,
+  fill the proposal doc's Results, and give me a resolution recommendation with costs."
+
+### 2026-10-27 05:30 ERA5 pilot COMPLETE -> recommend 1.0 deg
+- All 280 draws done (NA 1.0 job 64230788 finished its draws 23:26 but hung at cluster close; cancelled).
+- compare_arms.csv written. Arms nearly identical (differences 0.01-0.04); 0.25 not clearly closer
+  (better track corr in 5 basins and landfall share in 6, worse on major-storm share in 6, LMI KS split 3-3).
+  Both arms underestimate major storms (EP NI SI SP WP) and overestimate landfall (AU EP NA NI SI).
+- Cost of 0.25 vs 1.0: 148 vs 42 s per draw, 44 vs 4.3 GB draws, 49 min/49 GB vs 3 min/4.2 GB compute, 30 vs 2.5 GB inputs per 5-yr period.
+- Doc Results filled (rev 11). Next: user decides; full ERA5 run at 1.0 (prep 1970-2025, IBTrACS counts per period).
+
+### 2026-11-02 ERA5 1950 download test (scratch only)
+- Download code: /mnt/share/homes/mfiking/github_repos/tropical_cyclone_risk/scripts/era5_launcher.py + era5_main.py
+  + ../era5_parameters.py (all untracked in git). Edited COPY in /mnt/share/scratch/users/mfiking/era5_download_test/code:
+  VARS six tc_risk vars, YEARS [1950], GRID 1.0/1.0, TEMPORAL degree_1.0, t/q -> reanalysis-era5-pressure-levels-monthly-means
+  (repo maps them to single-levels-monthly-means, which has no pressure levels), unpartitioned task template added,
+  BASE_DIR -> scratch data/, era5_main uses Path(__file__).
+- Repo launcher's check_if_file_exists deletes /mnt/team files without 0775 perms: never run it against /mnt/team.
+- Jobmon 3.4.11 (esgf_env2) gets 404 from Slurm REST API; launcher must run from climada_env (jobmon 3.7.9);
+  tasks run esgf_env2 python (has cdsapi). Workflow 648101, Slurm 590730 (long.q), running.
+- Next: check 6 files in era5_download_test/data (dims, levels, time steps vs 1970 files), report feasibility + time.
+- 15:20 1950 test PASSED: 6 files at 1.0 match 1970 originals (grid 181x360, 28 levels t/q, 2 levels u/v 12-hourly, same SST land mask). ~25 min for all 6.
+### 2026-11-02 15:35 ERA5 1950-1969 download RUNNING (both grids)
+- Code: /mnt/share/scratch/users/mfiking/era5_1950_1969/code (test copy + --grid arg; GRIDS 1.0 and 0.25; 240 tasks).
+- Data: /mnt/share/scratch/users/mfiking/era5_1950_1969/data/model/variant/historical/<var>/degree_<g>/<freq>/ (same layout as /mnt/team raw).
+- Launcher runs as Slurm job 598964 (run_launcher.sbatch, long.q, 3 days, log launcher_598964.log), jobmon workflow 648110, 40 concurrent.
+  Rerun the sbatch to resume; done files (perm 0775) are skipped.
+- Do NOT pkill -f with a pattern that is in your own command (it killed the shell); kill by PID.
+- Next: when done, check 240 files (counts, sizes ~0.5 GB/yr at 1.0, ~6 GB/yr at 0.25); user moves them to /mnt/team after review.
+
+## 2026-11-02: ERA5 -> CMIP6 conversion moved into the pipeline (IN PROGRESS)
+- Slack storm-count message drafted (official vs all agencies left open; NA/EP official ok; others use
+  1990-2019 official average before 1980). User will send it tomorrow.
+- 1950-1969 download (job 598964): 220/240 files at last check, only v left.
+- Repo changes (uncommitted, branch feature/mfiking/climada_06_03_2026):
+  - 02_process_variable.py: --data_source era5 converts ERA5 yearly files (RAW_DATA_PATH/era5/model/variant/
+    <scenario>/<era5var>/degree_<grid>/<freq>/) to CMIP6 conventions as tmp yearly files, then runs the
+    same CDO mergetime -> remapbil r360x180 -> NaN fill path as CMIP6. Pass --model ERA5 --variant r1i1p1f1
+    --grid 1.0 --frequency Omon/Amon/day. No dask (idd-tcrisk env lacks it).
+  - tc_risk_functions.create_tc_risk_config_dict: dataset_type always 'GCM'.
+- Env with working CDO: /ihme/homes/bcreiner/miniconda/envs/idd-tcrisk (no dask). My envs have no cdo.
+- Test: /mnt/share/scratch/users/mfiking/era5_convert_test (scripts/run_process_variable.py redirects
+  TC_RISK_INPUT_PATH/RAW_DATA_PATH to scratch). Jobs 793571 (2015-2019, compare to era5_pilot/arm_1.0/input)
+  and 793572 (1950-1954 from scratch download via raw/era5 symlink).
+- Open: wind sampling (ERA5 u/v = 00+12 UTC instantaneous vs CMIP6 daily means); orchestrator ERA5 path
+  (time bins, validation, tracks_per_year from IBTrACS) not done.
+- Test PASSED (jobs 793635/793636, 9 s-2.5 min, <=2.6 GB per variable): 2015-2019 matches pilot inputs to
+  float precision for psl/ta/hus/ua/va; tos identical except cells whose CDO bilinear box touches land
+  (lakes/coast filled from a different neighbour), same as CMIP6 tos handling. 1950-1954 also clean.
+  Fixed: lazy isel(lat reversed) breaks in xarray -> sortby('lat'). Test env: tropical_cyclones python +
+  idd-tcrisk cdo appended to PATH.
+- Resume prompt: "ERA5 conversion in 02_process_variable.py is tested (era5_convert_test). Next: orchestrator
+  ERA5 path (5-yr time periods, skip CMIP6 validation, IBTrACS tracks_per_year) once counts are decided."
+
+### 2026-11-03: 1950-1969 ERA5 download COMPLETE
+- Job 598964 ended 01:21 (launcher hit jobmon's 10 h workflow timeout after the last tasks; harmless).
+- All 240 files present, all 0775, all open; 12 monthly / 730-732 12-hourly steps; no all-NaN last steps.
+  Per year ~0.53 GB at 1.0 deg (11 GB total), ~6.5 GB at 0.25 deg (131 GB total).
+- Location: /mnt/share/scratch/users/mfiking/era5_1950_1969/data/model/variant/historical/<var>/degree_<g>/<freq>/
+  -> user moves to /mnt/team/rapidresponse/pub/tropical-storms/data/raw/era5/model/variant/historical/.
+- Conversion work (02_process_variable.py era5 branch) is uncommitted; user says the tc_risk pipeline lead
+  may do the conversion instead (TBD). Don't commit unless asked.
+
+### 2026-11-03: TempestExtremes ERA5 1950-1969 download PREPARED (not launched)
+- Existing ERA5 TE run (bedalton, 2026-06, outputs/era5/era5/r1i1p1f1/historical/degree_0.25) is 6-hourly at 0.25,
+  fed by the partitioned 0.25 downloads: mslp/gh 6hour (A/B), u10/v10 3hour (A-D), z daily. All 1970-2025 on /mnt/team.
+- Needed for 1950-1969: those 5 vars at 0.25 = 260 tasks, ~17.8 GB/yr, ~357 GB. Scratch has 625 GB free of 932 (shared).
+- Ready at /mnt/share/scratch/users/mfiking/era5_te_1950_1969 (code copy; workflow.run timeout 3 days);
+  launch with: sbatch run_launcher.sbatch. Waiting on user to confirm space plan.
+- 2026-11-03 later: user asked to write TE download straight to /mnt/team raw/era5 and to move the tc_risk
+  1950-1969 files there too. Kept team folder create-only:
+  - TE code (era5_te_1950_1969/code): era5_main downloads to era5_te_1950_1969/staging, copies with exclusive
+    create ("xb") into team, chmod 0775, deletes the staged copy; incomplete team files are reported, never deleted.
+    Launcher check_if_file_exists no longer unlinks. Test: z 1950 run directly (z1950_test.log).
+  - tc_risk move: Slurm 871466 (era5_1950_1969/move_to_team.sbatch): cp -n -p, cmp, rm scratch copy only if identical;
+    log move_to_team_<jobid>.log. All 240 destinations were new.
+  - Accidentally `touch`ed the team dir mslp/degree_0.25/6hour (mtime only).
+- tc_risk move DONE (871466): 240/240 copied, cmp-identical, scratch copies removed; team now has 1950-2025 (76 yrs)
+  for sst/sp/t/q/u/v at 1.0 and 0.25 (sp 0.25 shows 77 because of a pre-existing stray era5_sp_daily_2024.nc).
+- z 1950 test OK (305 MB, 0775, staging emptied). TE download LAUNCHED: Slurm 874307 (long.q, 3 days),
+  jobmon workflow 648389, 259 tasks, writes to /mnt/team raw/era5 .../{mslp,gh}/degree_0.25/6hour,
+  {u10,v10}/degree_0.25/3hour, z/degree_0.25/daily. Log era5_te_1950_1969/launcher_874307.log.
+  Next: when done, verify 260 files (counts, 0775, steps, sizes vs 1970) and staging empty.
+- 2026-11-03 +1h13m: 40 tasks RUNNING (CDS-queued, staging empty), no new team files yet besides z 1950.
+  Background watcher waits for launcher 874307 to end. User: "once it completes we will verify all downloads".
+- Resume prompt: "TE ERA5 1950-1969 download (Slurm 874307, wf 648389) into /mnt/team raw/era5. If done, verify
+  260 files: mslp/gh A,B (6hour), u10/v10 A-D (3hour), z (daily) at degree_0.25; 0775; time steps; sizes vs 1970;
+  staging empty; report INCOMPLETE files, never delete in team."
+
+### 2026-11-03: Slack reply drafted (reviewer's questions on the ERA5 message)
+- tc_risk ERA5 mode exists; for our CDS netCDF it needs lvl key pressure_level and valid_time->time; hPa handled in
+  calc_thermo/env_wind by units; descending lat handled by mat.interp2_fx. Not run, read only.
+- tracks_per_year = storms reaching TC strength (compute.py run_tracks loops until nt == n_tracks); seeds_per_month is output.
+- Corrections: WP official (JMA) complete from 1977 (pre-1977 tracks w/o wind); SI wind mostly missing until 1982 -> switch 1982.
+- CLIMADA from_ibtracs_netcdf rescales all agencies to 1-min by default; all-agency = provider=None + estimate_missing=True
+  (decade % of 1990-2019, 1950s/60s/70s: AU 74/119/146 EP 57/64/87 NA 89/82/69 NI 89/132/143 SI 65/86/103 SP 20/45/110 WP 117/135/118).
+- ERA5 TE vs IBTrACS (table column) yearly r 1980-2023: NA .82 WP .71 SP .69 EP .59 NI .57 SI .55 AU .52.
+- Scripts in session scratchpad: off_by_year_wmo.py, hybrid_est_counts.py, te_corr.py. User sends reply.
+
+### 2026-11-03: merge branch with bcreiner's no_zarr (local only, NOT pushed)
+- bcreiner works on no_zarr (their clone /mnt/share/homes/bcreiner/repos/idd-climate-models has it checked out, tip d27e40f
+  = GitHub; only uncommitted file there is new storm_data/climada_intensity_ensemble.py). Read via .git files only.
+- Our climada_06_03_2026 and no_zarr are siblings from 29b3c35 (main as of 2026-02-10).
+- New branch feature/mfiking/climada_no_zarr_merge = our branch + merge commit 2101b4e of origin/no_zarr.
+  Only conflict .claude/memory.md: kept ours; theirs saved as .claude/memory_no_zarr_bcreiner.md.
+  climada/ unchanged; no code imported the deleted zarr_functions.py/environment.yml.
+- Pre-existing no_zarr compile errors (not ours): notebooks/visualizations/orchestrator_storm_admin_analysis_backup.py,
+  test_draw_mapping.py.
+- Uncommitted ERA5 edits (02_process_variable.py era5 branch, tc_risk_functions dataset_type='GCM') carried over via stash;
+  revert dataset_type if we go with tc-risk ERA5 mode.
+
+### 2026-11-03: ERA5 -> tc_risk -> CLIMADA plan scoped (on climada_no_zarr_merge, local)
+- Orchestrator 00_orchestrator.py is cmip6-only: DATA_SOURCE const, time bins from TE cmip6 BayesPoisson table, raw
+  validation via compare_model_validation, DELETE_EXISTING_FOLDERS=True (must be False for era5).
+- tc_risk finds files by exp_prefix {model}_{scenario}_{variant} + '_{var}_' (fallback '{var}_' -> 't_' hits 'sst_');
+  ERA5 file names must contain '_t_' etc, e.g. ERA5_historical_<variant>_t_<freq>_<period>.nc.
+- CLIMADA stages hardcode climada/input/cmip6 (+ level_4_task_assignments.csv) and output roots stage*_v3 (~15 places).
+- FHS population totals (stages 3/4) cover 1970-2100 only; gridded pop covers 1950+. IBTrACS CLIMADA run is 1970-2025,
+  provider="official" (climada/ibtracs/01_climada_intensity_main.py:1254).
+- Open decisions: counts source/period length, draws, variant naming per resolution, pop totals 1950-69.
+
+## 2026-11-03: ERA5 save-path layout proposed (not yet implemented)
+- tc_risk: data_source=era5 under tc_risk/{input,output}/era5 and climada/input/era5; model=ERA5, variant=deg1p0|deg0p25, scenario=historical, periods 1950-1954..2025-2025.
+- CLIMADA outputs: climada/output/era5_stage1, era5_stage2, era5_stage3_admin{0,1}, era5_stage4a_metadata_admin{0,1}, era5_stage4b_admin{0,1} (mirrors ibtracs_stage* naming). IBTrACS all-agency: ibtracs_all_stage*.
+- Next: user confirms layout, then implement era5 mode.
+
+## 2026-11-03: storm counts for the ERA5 tc_risk run
+- tc_risk compute.py run_tracks(yr, n_tracks): makes exactly n_tracks per YEAR, so counts in = counts out (circular).
+- ERA5's own frequency signal = seed survival rate per year (seeds_per_month[year,basin,month] in each tracks file).
+  Predicted count_y = c_basin * n_tracks / seeds_y, c fitted on a well-observed window.
+- Recommendation given: constant tracks_per_year per basin (no year-specific IBTrACS, no imputation); compare to official
+  IBTrACS only over well-observed years (~1980+, SI 1982+). User's order: tc_risk -> population.py from 1950 -> CLIMADA.
+
+## 2026-11-03: storm counts table + 1950 population DONE
+- population.py edited: START_YEAR=1950, year-range file names, create-only. Ran with gbd_env_copy python. Wrote
+  ROOT/fhs_population_2023_1950_2024.parquet and ROOT/fhs_population_2023_all_years_1950_2100.parquet
+  (513 locs x 151 yrs, 1970+ identical to fhs_population_2023_all_years.parquet). Existing future file reused.
+- New script 01_process_raw_through_climada_input/00_create_era5_storm_counts.py (run with climada_env python). Wrote to
+  ROOT/storm_counts/era5/: era5_time_bins_max_bin_5.csv (long), era5_time_bins_wide_max_bin_5.csv (wide; model ERA5,
+  variants deg1p0/deg0p25, 16 periods 1950-2025), ibtracs_official_counts_by_year_1950_2024.csv (truth).
+  Constant int counts AU8 EP17 NA14 NI4 SI10 SP4 WP24 GL81 (1990-2019 official mean, wmo_wind>=34kt, genesis basin).
+- BLOCKER: ROOT/tc_risk (+input, output) is bcreiner-owned 755 -> mfiking cannot write tc_risk/{input,output}/era5.
+  Need bcreiner to create era5 folders or chmod g+w, or use another root. climada/, data/raw, top level are writable.
+- No .venv exists in repo despite CLAUDE.md venv scheme; used conda envs for these one-off runs.
+- Not committed.
+
+## 2026-11-03: ERA5 pipeline test (scratch only) SUBMITTED
+- User gets tc_risk/ write access tomorrow; test writes to /mnt/share/scratch/users/mfiking/era5_pipeline_test
+  (scripts/run_step.py patches rfc TC_RISK_INPUT/OUTPUT + CLIMADA_INPUT to scratch; raw read from team).
+- Code (uncommitted): constants.ERA5_TIME_BINS(_WIDE)_DF_PATH -> ROOT/storm_counts/era5; get_tracks_per_year(...,
+  data_source) reads the ERA5 table for era5 (tested: AU8 EP17 NA14 NI4 SI10 SP4 WP24 GL81). Route = existing
+  ERA5->CMIP6 conversion + GCM mode (dataset_type 'GCM').
+- Orchestrator NOT used: it runs scripts from bcreiner's repo copy (SCRIPT_ROOT = /mnt/share/homes/bcreiner/repos/...).
+- Jobs: level2 1291689 (array 0-5) -> level3 1291690 -> level4 1291691 (array 0-6, draws 0-1), 1950-1954 deg1p0 1.0.
+  Logs era5_pipeline_test/logs/era5t_l{2,3,4}_*.log. Resubmit: bash scripts/submit_test.sh [PERIOD VARIANT GRID DRAW_END].
+- Next: check outputs (tracks per basin, seeds_per_month, climada input files), report.
+- 2026-11-03 later: user wants tc_risk's own ERA5 mode (no CMIP6 conversion). Added rfc.ERA5_INPUT_MODE = 'native'
+  (default) | 'converted'. native: 02_process_variable.stage_era5_native copies yearly raw files with
+  valid_time->time, pressure_level->isobaricInhPa, drops number/expver, names <model>_<scenario>_<variant>_<var>_<freq>_<year>.nc;
+  tc_risk_functions dataset_type 'ERA5' (default var_keys). No regrid/merge/SST fill (land SST -> 0 via nan_to_num, tc_risk default).
+- Test harness: env ERA5_INPUT_MODE; native writes to era5_pipeline_test/native/, converted to era5_pipeline_test/.
+  Converted: L2 1291689 done, L3 1291690, L4 resubmitted 1295159 (old 1291691 cancelled). Native: 1295170 -> 1295171 -> 1295172.
+  Watcher b82j2yymc. Next: compare native vs converted (thermo/env_wnd fields, track counts, seeds_per_month).
+- 2026-11-03 ~21:00 test round 1 results: converted L4 made tracks for 6 basins (NA 70 storms/draw, ~48 s/draw), SI hung;
+  native L3 hung. Both hangs = dask spawn SemLock FileNotFoundError at worker startup (same as Oct pilot), not ERA5.
+  "Conversion failed" in all basins = only the .complete marker (CLIMADA input dir missing because Level 1 wasn't run).
+- !! run_step.py did not redirect rfc.FOLDER_STRUCTURE, so converted L4 wrote 12 CLIMADA input files to TEAM
+  /mnt/team/.../climada/input/era5/ERA5/deg1p0/historical/1950-1954/<basin>/tracks_*.nc (new folder, nothing overwritten).
+  NOT deleted (org rule); copied to era5_pipeline_test/climada/input/era5. User should remove the team era5 folder by hand.
+- Fixes: run_step.py patches FOLDER_STRUCTURE bases; Level 1 added (step 1); DASK_DISTRIBUTED__WORKER__MULTIPROCESSING_METHOD=fork.
+  Level 1 run locally for both modes (scratch only, team unchanged).
+- Round 2: native L3 1316498 -> native L4 1316499 (0-6); converted SI 1316500.
+- 2026-11-03 round 2 ALL PASSED with dask fork (no SemLock): native L3 3 min 1.6 GB; native L4 all 7 basins 1-2.4 min for
+  2 draws, ~1.8 GB, storms/draw = 5 x count (AU40 EP85 NA70 NI20 SI50 SP20 WP120), 2 nc + 2 markers per basin in scratch;
+  converted SI done. Team climada/input/era5 still 23 entries (round-1 stray files, user to remove by hand).
+- Native vs converted (scripts/compare_native_converted.py + ocean/land check): winds and rh_mid identical; PI (vmax) over
+  ocean corr 0.996, diff -0.15 m/s (open ocean MAD 0.77, coastal 5.6); over land native PI=0 (SST NaN->0) vs converted 84
+  (filled SST). Track LMI lower in native in 7/7 basins (e.g. NA 34.1 vs 39.1 m/s, 2 draws). CMIP6 pipeline fills tos NaN, so
+  native ERA5 is inconsistent with CMIP6 on coasts. Open decision: fill land SST (nearest) in native staging?
+
+## 2026-11-03 night: full ERA5 tc_risk run PREPPED (committed locally, not pushed)
+- Native staging fills SST NaN (land) by nearest neighbour (fill_nans_nearest, same as CMIP6 tos). Test native_sstfill:
+  0 NaN, ocean unchanged, L3 3 min 1.6 GB; land PI 82.7 vs converted 84.0 (was 0); open ocean diff 0.77 m/s.
+- Orchestrator: CLI --data_source era5 --start_level --end_level --worker_python --dry_run --allow_existing_era5_outputs.
+  SCRIPT_ROOT = this repo; task commands "env PYTHONPATH=<repo>/src <worker_python> <script>". ERA5: time bins from
+  storm_counts/era5 (ERA5_RUN_VARIANTS=['deg1p0']), raw yearly-file check, no deleting, L4 task list -> CLIMADA_INPUT/era5
+  (never replaced; not written in dry run), preflight stops if climada/input/era5 has track files, resources L2 4G/30m,
+  L3 10G/30m, L4 12G/1h. constants: VARIABLES['era5'], ERA5_MODEL/VARIANT_GRIDS/RUN_VARIANTS/FREQUENCIES/RAW_VARIABLES.
+  tc_risk_functions sets dask multiprocessing-method fork (unless env var set).
+- Dry run OK: 16 periods; tasks L1 16, L2 96, L3 16, L4 1120 (100 draws, 10/batch); 1312 deps; nothing written.
+- Launcher: 01_process_raw_through_climada_input/run_era5_orchestrator.sbatch (long.q 3 d; DRY_RUN=1, START_LEVEL, RESUME=1).
+- TOMORROW: (1) get tc_risk/ write access; (2) user removes /mnt/team/.../climada/input/era5 (12 stray converted-test files);
+  (3) DRY_RUN=1 sbatch run_era5_orchestrator.sbatch, check log; (4) sbatch run_era5_orchestrator.sbatch.
+- Resume prompt: "Full ERA5 tc_risk run is prepped on feature/mfiking/climada_no_zarr_merge (local). Check tc_risk/ write
+  access and that climada/input/era5 is empty, dry-run then submit run_era5_orchestrator.sbatch, and monitor."
