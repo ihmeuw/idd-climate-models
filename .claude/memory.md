@@ -627,3 +627,8 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   Fix (vendored): env_wind final write computes in memory before ds.close(), writes .tmp then os.replace; calc_thermo
   same atomic write (env_wind.py is CRLF - kept). Removed the 12 partial 1990s env_wnd files in scratch; thermo kept.
   Rerun: START_LEVEL=3 START_YEAR=1990 END_YEAR=1999 RESUME=1 OUTPUT_ROOT=... sbatch run_era5_orchestrator.sbatch
+- 14:06 1990s rerun (Slurm 1815966, wf 649056) DONE status D. ERA5 tc_risk 1970-2025 COMPLETE in scratch:
+  8400/8400 draws, 100 tc_risk + 100 CLIMADA input files per period x basin, storms per draw = count x years,
+  seeds > 0 every year, no .tmp/_p leftovers, env_wnd 438 MB everywhere. 70 GB at /mnt/share/scratch/users/mfiking/era5_tc_risk_run.
+- Next options: (a) seeds-vs-IBTrACS correlation 1980-2023 (all draws), (b) run 1950-1969 (END_YEAR=1969, START_LEVEL=1),
+  (c) copy to team once tc_risk/ access granted, (d) check how CLIMADA stage 3 uses counts (storm_draw_table.csv).
