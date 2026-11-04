@@ -632,3 +632,10 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   seeds > 0 every year, no .tmp/_p leftovers, env_wnd 438 MB everywhere. 70 GB at /mnt/share/scratch/users/mfiking/era5_tc_risk_run.
 - Next options: (a) seeds-vs-IBTrACS correlation 1980-2023 (all draws), (b) run 1950-1969 (END_YEAR=1969, START_LEVEL=1),
   (c) copy to team once tc_risk/ access granted, (d) check how CLIMADA stage 3 uses counts (storm_draw_table.csv).
+
+## 2026-11-04 14:25: seed rate vs IBTrACS (06_era5_seed_rate_vs_ibtracs.py; out /mnt/share/scratch/users/mfiking/era5_tc_risk_run/analysis)
+- rate = storms/seeds pooled over 100 draws (SH basins by Jul-Jun season). 1980-2023 r (detrended) vs official IBTrACS:
+  NA .63 (.52), EP .63 (.67), AU .43 (.57), NI .33 (.17), SP .12 (.10), SI -.16 (-.18), WP -.14 (-.01).
+  ERA5 TE counts on same truth: NA .75 EP .46 AU .29 NI .55 SP .65 SI .44 WP .70. Noise CV 2-5% vs rate CV 18-40% -> real.
+  => seed rate usable NA/EP (AU moderate); fails WP/SI/SP where TE works. Possible hybrid: seed rate NA/EP/AU, TE others.
+- Step 2 launched: 1950-1969 into same scratch root, Slurm 1852571, wf 649057, 312 tasks (280 L4).
