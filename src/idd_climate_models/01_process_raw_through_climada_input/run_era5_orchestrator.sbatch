@@ -30,9 +30,14 @@ EXTRA=()
 # OUTPUT_ROOT: write tc_risk/ and climada/ under this folder instead of the team folder (e.g. scratch while
 # waiting for tc_risk/ write access; copy into the team folder afterwards)
 [ -n "${OUTPUT_ROOT:-}" ] && EXTRA+=(--output_root "$OUTPUT_ROOT")
+# ERA5_TIME_BINS: storm count table (long format) to use instead of the default constant-count table,
+#   e.g. /mnt/team/rapidresponse/pub/tropical-storms/storm_counts/era5/era5_ibtracs_all_agency_time_bins_1yr.csv
+[ -n "${ERA5_TIME_BINS:-}" ] && EXTRA+=(--era5_time_bins "$ERA5_TIME_BINS")
+# DRAWS_PER_BATCH: draws per Level 4 task (default 10; 50 suits one-year periods)
+[ -n "${DRAWS_PER_BATCH:-}" ] && EXTRA+=(--draws_per_batch "$DRAWS_PER_BATCH")
 # START_YEAR / END_YEAR: only periods inside these years (e.g. START_YEAR=1970, later END_YEAR=1969)
 [ -n "${START_YEAR:-}" ] && EXTRA+=(--start_year "$START_YEAR")
 [ -n "${END_YEAR:-}" ] && EXTRA+=(--end_year "$END_YEAR")
-echo "ERA5 orchestrator on $(hostname) $(date); output root ${OUTPUT_ROOT:-team folder}; years ${START_YEAR:-1950}-${END_YEAR:-2025}; git $(git -C $SCRIPT_DIR rev-parse --short HEAD) $(git -C $SCRIPT_DIR status --porcelain | wc -l) uncommitted"
+echo "ERA5 orchestrator on $(hostname) $(date); output root ${OUTPUT_ROOT:-team folder}; counts ${ERA5_TIME_BINS:-default}; draws/batch ${DRAWS_PER_BATCH:-10}; years ${START_YEAR:-1950}-${END_YEAR:-2025}; git $(git -C $SCRIPT_DIR rev-parse --short HEAD) $(git -C $SCRIPT_DIR status --porcelain | wc -l) uncommitted"
 $ORCH_PY $SCRIPT_DIR/00_orchestrator.py --data_source era5 --start_level ${START_LEVEL:-1} --end_level 4 \
   --worker_python $WORKER_PY ${EXTRA[@]+"${EXTRA[@]}"}

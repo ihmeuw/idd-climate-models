@@ -639,3 +639,22 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   ERA5 TE counts on same truth: NA .75 EP .46 AU .29 NI .55 SP .65 SI .44 WP .70. Noise CV 2-5% vs rate CV 18-40% -> real.
   => seed rate usable NA/EP (AU moderate); fails WP/SI/SP where TE works. Possible hybrid: seed rate NA/EP/AU, TE others.
 - Step 2 launched: 1950-1969 into same scratch root, Slurm 1852571, wf 649057, 312 tasks (280 L4).
+- 14:47 1950-1969 run (wf 649057) DONE status D. Full ERA5 1950-2025 tc_risk (constant counts) complete in scratch:
+  11200/11200 draws, all env_wnd full size, 95 GB. Analysis cache covers 1970+ only (rerun 06 script after removing
+  analysis/storms_seeds_*.csv to include 1950-1969).
+- Proposed next (awaiting user): one-year-period ERA5 run with yearly counts (seed-rate NA/EP/AU, TE WP/SI/SP/NI),
+  DRAWS_PER_BATCH 50, then combine 1-yr track files into 5-yr files for CLIMADA. One-year periods do NOT change the
+  seed-rate correlation (years already independent).
+
+## 2026-11-04 ~15:20: ERA5 tc_risk with ALL-AGENCY IBTrACS yearly counts (one-year periods) LAUNCHED
+- Agenda changed: seed rate only tracks IBTrACS in NA/EP -> use all-agency IBTrACS counts as tc_risk input; also rerun
+  IBTrACS CLIMADA with all agencies; compare ERA5 vs IBTrACS by country.
+- Count rule (user chose): official-first, native scale: official wmo_wind if the official agency recorded any wind,
+  else best other agency; >=34 kt; genesis basin by tc_risk masks; CALENDAR year of first point. NOT CLIMADA loader
+  (its JMA 10->1-min formula drops weak WP storms: 2022 18 vs 25). Script 00_create_era5_ibtracs_all_agency_counts.py ->
+  storm_counts/era5/{ibtracs_all_agency_counts_by_year_1950_2025, era5_ibtracs_all_agency_time_bins_1yr, _wide_1yr}.csv.
+  User chose to run 1950-2025 as is: SP zero in 1950-54, 1957, 1968, 1995 -> orchestrator skips zero basin-periods in L4.
+- New options: constants.set_era5_time_bins + env IDD_ERA5_TIME_BINS; orchestrator --era5_time_bins, --draws_per_batch;
+  launcher ERA5_TIME_BINS, DRAWS_PER_BATCH. Root /mnt/share/scratch/users/mfiking/era5_tc_risk_run_ibtracs_all.
+  Dry run: 76 periods, 1656 tasks (L4 1048 = 524 basin-years x 2 batches of 50).
+- Next: combine 1-yr track files into 5-yr CLIMADA inputs (script TBD); IBTrACS all-agency CLIMADA rerun.

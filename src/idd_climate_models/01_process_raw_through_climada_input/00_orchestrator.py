@@ -86,6 +86,11 @@ _parser.add_argument("--allow_existing_era5_outputs", action="store_true",
 _parser.add_argument("--output_root", default=None,
                      help="Write tc_risk and CLIMADA inputs/outputs under this folder instead of the team folder "
                           "(<root>/tc_risk, <root>/climada); raw data and storm counts are still read from the team folder")
+_parser.add_argument("--era5_time_bins", default=None,
+                     help="ERA5 storm count table (long format) instead of rfc.ERA5_TIME_BINS_DF_PATH, e.g. the "
+                          "all-agency IBTrACS one-year table; its _time_bins_wide version must sit next to it")
+_parser.add_argument("--draws_per_batch", type=int, default=DRAWS_PER_BATCH,
+                     help="Draws per Level 4 task (e.g. 50 for one-year periods)")
 _parser.add_argument("--start_year", type=int, default=None, help="Only run periods starting in or after this year")
 _parser.add_argument("--end_year", type=int, default=None, help="Only run periods ending in or before this year")
 _args = _parser.parse_args()
@@ -93,15 +98,24 @@ DATA_SOURCE = _args.data_source
 STARTING_LEVEL = _args.start_level
 ENDING_LEVEL = _args.end_level
 DRY_RUN = _args.dry_run
-# Every task command starts with this: the chosen python, with this repo's src importable
-PYTHON_CMD = f"env PYTHONPATH={SRC_ROOT} {_args.worker_python}"
+DRAWS_PER_BATCH = _args.draws_per_batch
+# Every task command starts with this: the chosen python, with this repo's src importable, plus any
+# path settings the tasks must share with this orchestrator (read when constants is imported)
+_task_env = [f"PYTHONPATH={SRC_ROOT}"]
 if _args.output_root:
-    # Redirect here and in every task (the tasks read the environment variable when constants is imported)
     rfc.set_output_root(_args.output_root)
     TC_RISK_INPUT_PATH = rfc.TC_RISK_INPUT_PATH
     TC_RISK_OUTPUT_PATH = rfc.TC_RISK_OUTPUT_PATH
-    PYTHON_CMD = f"env PYTHONPATH={SRC_ROOT} {rfc.OUTPUT_ROOT_ENV}={Path(_args.output_root).resolve()} {_args.worker_python}"
+    _task_env.append(f"{rfc.OUTPUT_ROOT_ENV}={Path(_args.output_root).resolve()}")
     print(f"Output root: {_args.output_root} (tc_risk -> {TC_RISK_INPUT_PATH.parent}, climada input -> {rfc.CLIMADA_INPUT_PATH})")
+if _args.era5_time_bins:
+    rfc.set_era5_time_bins(Path(_args.era5_time_bins).resolve())
+    if not rfc.ERA5_TIME_BINS_WIDE_DF_PATH.exists():
+        print(f"ERROR: wide table not found next to the long one: {rfc.ERA5_TIME_BINS_WIDE_DF_PATH}")
+        sys.exit(1)
+    _task_env.append(f"{rfc.ERA5_TIME_BINS_ENV}={rfc.ERA5_TIME_BINS_DF_PATH}")
+    print(f"ERA5 storm counts: {rfc.ERA5_TIME_BINS_DF_PATH} (wide {rfc.ERA5_TIME_BINS_WIDE_DF_PATH.name})")
+PYTHON_CMD = f"env {' '.join(_task_env)} {_args.worker_python}"
 
 IS_ERA5 = DATA_SOURCE == "era5"
 level4_assignments_df = None  # set by STEP 4C when Level 1 runs
@@ -145,6 +159,15 @@ time_bins_df['time_period'] = time_bins_df['start_year'].astype(str) + '-' + tim
 # different year ranges share one list (task ids stay the same) and a later run can add the other years
 all_period_tasks = (time_bins_df[['model', 'variant', 'scenario', 'time_period', 'start_year', 'end_year']]
                     .drop_duplicates().to_dict('records'))
+# Basin-periods with a storm count of 0 (e.g. all-agency IBTrACS, SP early 1950s): no Level 4 tasks, so
+# tc_risk is never asked for zero storms; those basin-years simply contribute no storms
+zero_count_basins = set()
+if IS_ERA5 and 'int_storms' in time_bins_df.columns:
+    _zero = time_bins_df[(time_bins_df['int_storms'] == 0) & (time_bins_df['basin'] != 'GL')]
+    zero_count_basins = set(zip(_zero['model'], _zero['variant'], _zero['scenario'], _zero['time_period'], _zero['basin']))
+    if zero_count_basins:
+        print(f"{len(zero_count_basins)} basin-periods have 0 storms and get no Level 4 tasks: "
+              f"{sorted(f'{b} {tp}' for _, _, _, tp, b in zero_count_basins)}")
 if _args.start_year is not None:
     time_bins_df = time_bins_df[time_bins_df['start_year'] >= _args.start_year]
 if _args.end_year is not None:
@@ -453,6 +476,8 @@ if STARTING_LEVEL <= 1 and ENDING_LEVEL >= 1:
         time_period = task['time_period']
         
         for basin in BASINS:
+            if (model, variant, scenario, time_period, basin) in zero_count_basins:
+                continue  # 0 storms in this basin-period: nothing to simulate
             for batch_idx in range(num_batches_per_basin):
                 batch_start = batch_idx * DRAWS_PER_BATCH
                 batch_end = min(batch_start + DRAWS_PER_BATCH, NUM_DRAWS)

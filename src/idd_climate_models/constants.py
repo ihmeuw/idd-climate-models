@@ -87,11 +87,22 @@ def set_output_root(root):
     FOLDER_STRUCTURE['climada']['output']['base'] = CLIMADA_OUTPUT_PATH
 
 
-# The orchestrator passes its --output_root to every task through this environment variable
+def set_era5_time_bins(long_path):
+    """Use another ERA5 storm count table (long format); its wide version is the same name with
+    '_time_bins' -> '_time_bins_wide' (e.g. the all-agency IBTrACS one-year table)."""
+    global ERA5_TIME_BINS_DF_PATH, ERA5_TIME_BINS_WIDE_DF_PATH
+    ERA5_TIME_BINS_DF_PATH = Path(long_path)
+    ERA5_TIME_BINS_WIDE_DF_PATH = Path(long_path).with_name(Path(long_path).name.replace('_time_bins', '_time_bins_wide'))
+
+
+# The orchestrator passes its --output_root and --era5_time_bins to every task through these environment variables
 OUTPUT_ROOT_ENV = 'IDD_CLIMATE_OUTPUT_ROOT'
+ERA5_TIME_BINS_ENV = 'IDD_ERA5_TIME_BINS'
 import os as _os
 if _os.environ.get(OUTPUT_ROOT_ENV):
     set_output_root(_os.environ[OUTPUT_ROOT_ENV])
+if _os.environ.get(ERA5_TIME_BINS_ENV):
+    set_era5_time_bins(_os.environ[ERA5_TIME_BINS_ENV])
 
 # ============================================================================
 # CONSTANTS
