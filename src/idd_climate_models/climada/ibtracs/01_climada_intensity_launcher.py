@@ -4,15 +4,16 @@ from pathlib import Path
 
 import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
+import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
 
-YEARS = list(range(1970, 2026))  # 1970 to 2025
-BASINS = ['EP', 'WP', 'SP', 'SI', 'NA', 'NI']
+YEARS = cfg.YEARS  # official 1970-2025, all_agencies 1950-2025
+BASINS = cfg.BASINS
 
-SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage1/")
-SOURCE_ID = "ibtracs"
-VARIANT_LABEL = "official"
-EXPERIMENT_ID = "historical"
+SAVE_ROOT = cfg.stage_root("stage1")
+SOURCE_ID = cfg.SOURCE_ID
+VARIANT_LABEL = cfg.VARIANT_LABEL
+EXPERIMENT_ID = cfg.EXPERIMENT_ID
 
 
 def _task_complete_marker_path(year: int, basin: str) -> Path:
@@ -81,6 +82,7 @@ MAIN_SCRIPT = Path(__file__).resolve().parent / "01_climada_intensity_main.py"
 
 # Create a tool
 tool = Tool(name="IBTracs")
+print(f"IBTrACS variant: {cfg.IBTRACS_VARIANT}; years {YEARS[0]}-{YEARS[-1]}; save root {SAVE_ROOT}")
 
 
 workflow = tool.create_workflow(
@@ -122,7 +124,7 @@ for _, config in unique_configs.iterrows():
         },
         max_attempts=5,
         command_template=(
-            f"python {MAIN_SCRIPT} "
+            f"{cfg.task_command(MAIN_SCRIPT)} "
             "--year {year} "
             "--basin {basin}"
         ),
@@ -167,7 +169,7 @@ except Exception as e:
     raise SystemExit(1)
 
 try:
-    status = workflow.run()
+    status = workflow.run(seconds_until_timeout=432000)  # 5 days (jobmon default is 10 h)
     print(f"Workflow {workflow.workflow_id} completed with status {status}.")
 except Exception as e:
     print(f"❌ Workflow submission failed: {e}")

@@ -20,6 +20,7 @@ import geopandas as gpd  # type: ignore
 import rasterra as rt  # type: ignore
 
 from climada.hazard import TCTracks, TropCyclone, Centroids
+import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 from shapely.geometry import box  # type: ignore
 from affine import Affine  # type: ignore
 from rasterio.errors import WindowError
@@ -43,8 +44,8 @@ basin = args.basin
 
 # Constants
 ROOT_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/input/cmip6/")
-SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage1/")
-LOG_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage1_logs/")
+SAVE_ROOT = cfg.stage_root("stage1")
+LOG_ROOT = cfg.stage_root("stage1_logs")
 
 RESOLUTION = 0.1  # degrees
 GDF_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84.parquet")
@@ -1246,12 +1247,13 @@ def main(
 ):
 
     # metadata for saving
-    source_id = "ibtracs"
-    variant_label = "official"
-    experiment_id = "historical"
+    source_id = cfg.SOURCE_ID
+    variant_label = cfg.VARIANT_LABEL
+    experiment_id = cfg.EXPERIMENT_ID
 
 
-    tracks = TCTracks.from_ibtracs_netcdf(provider="official", basin=basin, year_range=(year, year))
+    tracks = TCTracks.from_ibtracs_netcdf(provider=cfg.PROVIDER, basin=basin, year_range=(year, year),
+                                          estimate_missing=cfg.ESTIMATE_MISSING)
     year = str(year)
 
     if not tracks.data:

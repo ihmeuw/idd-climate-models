@@ -658,3 +658,13 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   launcher ERA5_TIME_BINS, DRAWS_PER_BATCH. Root /mnt/share/scratch/users/mfiking/era5_tc_risk_run_ibtracs_all.
   Dry run: 76 periods, 1656 tasks (L4 1048 = 524 basin-years x 2 batches of 50).
 - Next: combine 1-yr track files into 5-yr CLIMADA inputs (script TBD); IBTrACS all-agency CLIMADA rerun.
+- 15:13 all-agency ERA5 tc_risk LAUNCHED: Slurm 1876748, wf 649065, root /mnt/share/scratch/users/mfiking/era5_tc_risk_run_ibtracs_all.
+- Combine: 07_combine_era5_yearly_to_5yr.py (tested: counts per year match table; rerun keeps files) ->
+  <root>/climada_5yr/input/era5/... + 5-yr level_4_task_assignments.csv. QUEUED as Slurm 1879486 (afterany:1876748),
+  run_era5_combine_5yr.sbatch, log /mnt/share/scratch/users/mfiking/era5_combine_5yr_1879486.log. Exit 1 if any draw missing/mismatch.
+- IBTrACS all-agency CLIMADA: climada/ibtracs/ibtracs_run_config.py (IBTRACS_VARIANT official|all_agencies) used by all
+  10 stage scripts; official paths unchanged; all_agencies = provider=None + estimate_missing, 1950-2025, 1950 pop file,
+  outputs climada/output/ibtracs_all_stage*. 4a/4b launchers take --admin_level; workflow.run timeout 5 days.
+  Chain driver climada/ibtracs/run_ibtracs_chain.sbatch (1,2,3,4a0,4a1,4b0,4b1; FROM_STEP to resume).
+  Test NI 1955 all stages: Slurm 1878703 (log /mnt/share/scratch/users/mfiking/ibtracs_all_test/test_chain_1878703.log);
+  chain auto-submits only if test prints ALL STAGES OK.

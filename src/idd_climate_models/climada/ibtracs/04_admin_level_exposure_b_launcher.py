@@ -5,21 +5,20 @@ from pathlib import Path
 
 import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
+import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
 
-ADMIN_LEVEL = 1
+import argparse as _argparse
+_ap = _argparse.ArgumentParser()
+_ap.add_argument("--admin_level", type=int, default=1, choices=[0, 1])
+ADMIN_LEVEL = _ap.parse_args().admin_level
 
-META_ROOT = Path(
-    f"/mnt/team/rapidresponse/pub/tropical-storms/climada/output/"
-    f"ibtracs_stage4a_metadata_admin{ADMIN_LEVEL}/ibtracs/official/historical"
-)
-SAVE_ROOT = Path(
-    f"/mnt/team/rapidresponse/pub/tropical-storms/climada/output/"
-    f"ibtracs_stage4b_pafs_admin{ADMIN_LEVEL}"
-)
-SOURCE_ID = "ibtracs"
-VARIANT_LABEL = "official"
-EXPERIMENT_ID = "historical"
+META_ROOT = (cfg.stage_root(f"stage4a_metadata_admin{ADMIN_LEVEL}")
+             / cfg.SOURCE_ID / cfg.VARIANT_LABEL / cfg.EXPERIMENT_ID)
+SAVE_ROOT = cfg.stage_root(f"stage4b_pafs_admin{ADMIN_LEVEL}")
+SOURCE_ID = cfg.SOURCE_ID
+VARIANT_LABEL = cfg.VARIANT_LABEL
+EXPERIMENT_ID = cfg.EXPERIMENT_ID
 
 
 def gather_completed_tasks(meta_df: pd.DataFrame) -> set:
@@ -137,7 +136,7 @@ for _, config in unique_configs.iterrows():
         },
         max_attempts=5,
         command_template=(
-            f"python {MAIN_SCRIPT} "
+            f"{cfg.task_command(MAIN_SCRIPT)} "
             "--year {year} "
             "--basin {basin} "
             "--storm_id {storm_id} "
@@ -192,7 +191,7 @@ except Exception as e:
     raise SystemExit(1)
 
 try:
-    status = workflow.run()
+    status = workflow.run(seconds_until_timeout=432000)  # 5 days (jobmon default is 10 h)
     print(f"Workflow {workflow.workflow_id} completed with status {status}.")
 except Exception as e:
     print(f"❌ Workflow submission failed: {e}")

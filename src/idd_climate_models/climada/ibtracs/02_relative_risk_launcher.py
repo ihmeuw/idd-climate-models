@@ -4,16 +4,17 @@ from pathlib import Path
 
 import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
+import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
 
-YEARS = list(range(1970, 2026))  # 1970 to 2025
-BASINS = ['EP', 'WP', 'SP', 'SI', 'NA', 'NI']
+YEARS = cfg.YEARS  # official 1970-2025, all_agencies 1950-2025
+BASINS = cfg.BASINS
 RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
 
-SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage2")
-SOURCE_ID = "ibtracs"
-VARIANT_LABEL = "official"
-EXPERIMENT_ID = "historical"
+SAVE_ROOT = cfg.stage_root("stage2")
+SOURCE_ID = cfg.SOURCE_ID
+VARIANT_LABEL = cfg.VARIANT_LABEL
+EXPERIMENT_ID = cfg.EXPERIMENT_ID
 
 
 def _stage2_paf_path(year: int, basin: str, relative_risk: str) -> Path:
@@ -106,7 +107,7 @@ for _, config in unique_configs.iterrows():
             "project": project,
         },
         command_template=(
-            f"python {MAIN_SCRIPT} "
+            f"{cfg.task_command(MAIN_SCRIPT)} "
             "--year {year} "
             "--basin {basin} "
             "--relative_risk {relative_risk}"
@@ -158,7 +159,7 @@ except Exception as e:
     raise SystemExit(1)
 
 try:
-    status = workflow.run()
+    status = workflow.run(seconds_until_timeout=432000)  # 5 days (jobmon default is 10 h)
     print(f"Workflow {workflow.workflow_id} completed with status {status}.")
 except Exception as e:
     print(f"❌ Workflow submission failed: {e}")

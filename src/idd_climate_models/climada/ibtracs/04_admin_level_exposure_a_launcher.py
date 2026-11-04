@@ -4,19 +4,20 @@ from pathlib import Path
 
 import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
+import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
 
-ADMIN_LEVEL = 0
-YEARS = list(range(1970, 2026))  # 1970 to 2025
-BASINS = ['EP', 'WP', 'SP', 'SI', 'NA', 'NI']
+import argparse as _argparse
+_ap = _argparse.ArgumentParser()
+_ap.add_argument("--admin_level", type=int, default=0, choices=[0, 1])
+ADMIN_LEVEL = _ap.parse_args().admin_level
+YEARS = cfg.YEARS  # official 1970-2025, all_agencies 1950-2025
+BASINS = cfg.BASINS
 
-SAVE_ROOT = Path(
-    f"/mnt/team/rapidresponse/pub/tropical-storms/climada/output/"
-    f"ibtracs_stage4a_metadata_admin{ADMIN_LEVEL}"
-)
-SOURCE_ID = "ibtracs"
-VARIANT_LABEL = "official"
-EXPERIMENT_ID = "historical"
+SAVE_ROOT = cfg.stage_root(f"stage4a_metadata_admin{ADMIN_LEVEL}")
+SOURCE_ID = cfg.SOURCE_ID
+VARIANT_LABEL = cfg.VARIANT_LABEL
+EXPERIMENT_ID = cfg.EXPERIMENT_ID
 
 
 def _stage4a_yearly_metadata_path(year: int, basin: str) -> Path:
@@ -101,7 +102,7 @@ for _, config in unique_configs.iterrows():
             "project": project,
         },
         command_template=(
-            f"python {MAIN_SCRIPT} "
+            f"{cfg.task_command(MAIN_SCRIPT)} "
             "--year {year} "
             "--basin {basin} "
             "--admin_level {admin_level}"
@@ -152,7 +153,7 @@ except Exception as e:
     raise SystemExit(1)
 
 try:
-    status = workflow.run()
+    status = workflow.run(seconds_until_timeout=432000)  # 5 days (jobmon default is 10 h)
     print(f"Workflow {workflow.workflow_id} completed with status {status}.")
 except Exception as e:
     print(f"❌ Workflow submission failed: {e}")

@@ -3,6 +3,7 @@ import argparse
 import time
 import traceback
 from pathlib import Path
+import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
 import xarray as xr  # type: ignore
 import numpy as np  # type: ignore
@@ -27,14 +28,14 @@ basin = args.basin
 relative_risk = args.relative_risk
 
 # Constants
-ROOT_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage1")
-SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage2")
-ERROR_DIR = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage2_storm_errors")
+ROOT_PATH = cfg.stage_root("stage1")
+SAVE_ROOT = cfg.stage_root("stage2")
+ERROR_DIR = cfg.stage_root("stage2_storm_errors")
 
 
-SOURCE_ID = "ibtracs"
-VARIANT_LABEL = "official"
-EXPERIMENT_ID = "historical"
+SOURCE_ID = cfg.SOURCE_ID
+VARIANT_LABEL = cfg.VARIANT_LABEL
+EXPERIMENT_ID = cfg.EXPERIMENT_ID
 SAMPLE_NAME = "mean"
 ##########################################
 #          Helper Functions              #
@@ -208,9 +209,9 @@ def generate_basin_template_raster(
     # read in summary extent of all storms in the basin-year
     summary_file = (
         ROOT_PATH
-        / "ibtracs"
-        / "official"
-        / "historical"
+        / SOURCE_ID
+        / VARIANT_LABEL
+        / EXPERIMENT_ID
         / str(year)
         / basin
         / "storm_extent_summary.csv"

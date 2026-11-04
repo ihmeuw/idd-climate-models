@@ -2,6 +2,7 @@ import os
 import argparse
 import traceback
 from pathlib import Path
+import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
 import xarray as xr  # type: ignore
 import numpy as np  # type: ignore
@@ -32,19 +33,19 @@ basin = args.basin
 relative_risk = args.relative_risk
 
 # Constants
-PAF_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage2/")
-SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage3/")
+PAF_ROOT = cfg.stage_root("stage2")
+SAVE_ROOT = cfg.stage_root("stage3")
 # SAVE_ROOT = Path("/mnt/share/scratch/users/mfiking/outputs/stage3") # TEST
 
 GDF_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84_admin0.parquet")
 GRIDED_POP_PATH = Path("/mnt/team/rapidresponse/pub/population-model/results/2026_05_16/")
-POP_TOTALS_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/fhs_population_2023_all_years.parquet")
+POP_TOTALS_PATH = cfg.POP_TOTALS_PATH  # 1950-2100 file for all_agencies
 ANTIMERIDIAN = LineString([(180, -90), (180, 90)])
 SHP_ROOT_NORMALIZED = Path('/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84_admin0_normalized.parquet')
 
-SOURCE_ID = "ibtracs"
-VARIANT_LABEL = "official"
-EXPERIMENT_ID = "historical"
+SOURCE_ID = cfg.SOURCE_ID
+VARIANT_LABEL = cfg.VARIANT_LABEL
+EXPERIMENT_ID = cfg.EXPERIMENT_ID
 SAMPLE_NAME = "mean"
 ##############################
 #     Helper Functions       #

@@ -4,6 +4,7 @@ import traceback
 import warnings
 from collections.abc import Iterator
 from pathlib import Path
+import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 from typing import NamedTuple
 
 import xarray as xr  # type: ignore
@@ -46,20 +47,20 @@ admin_level = args.admin_level
 
 
 # Constants
-ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage1")
-SAVE_ROOT = Path(f"/mnt/team/rapidresponse/pub/tropical-storms/climada/output/ibtracs_stage4b_pafs_admin{admin_level}")
+ROOT = cfg.stage_root("stage1")
+SAVE_ROOT = cfg.stage_root(f"stage4b_pafs_admin{admin_level}")
 
 GDF_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/")
 GRIDED_POP_PATH = Path("/mnt/team/rapidresponse/pub/population-model/results/2026_05_16/")
-POP_TOTALS_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/fhs_population_2023_all_years.parquet")
+POP_TOTALS_PATH = cfg.POP_TOTALS_PATH  # 1950-2100 file for all_agencies
 ANTIMERIDIAN = LineString([(180, -90), (180, 90)])
 SHP_ROOT_NORMALIZED_HIGHER = Path('/snfs1/WORK/11_geospatial/admin_shapefiles/2024_07_29')
 SHP_PATH_NORMALIZED_A0 = Path('/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84_admin0_normalized.parquet')
 
 
-SOURCE_ID = "ibtracs"
-VARIANT_LABEL = "official"
-EXPERIMENT_ID = "historical"
+SOURCE_ID = cfg.SOURCE_ID
+VARIANT_LABEL = cfg.VARIANT_LABEL
+EXPERIMENT_ID = cfg.EXPERIMENT_ID
 
 
 ##############################
@@ -218,9 +219,9 @@ def generate_basin_template_raster(
     # read in summary extent of all storms in the basin-year
     summary_file = (
         ROOT
-        / "ibtracs"
-        / "official"
-        / "historical"
+        / SOURCE_ID
+        / VARIANT_LABEL
+        / EXPERIMENT_ID
         / str(year)
         / basin
         / "storm_extent_summary.csv"
