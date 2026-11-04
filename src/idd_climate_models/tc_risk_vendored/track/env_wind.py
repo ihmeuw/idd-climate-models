@@ -159,10 +159,16 @@ def gen_wind_mean_cov(namelist_dict):
     var_dict = dict()
     for i in range(len(var_names)):
         var_dict[var_names[i]] = da[:, i, :, :].rename(var_names[i])
+    # Load the combined statistics (small: one value per month and grid cell) before closing the
+    # intermediate files; writing the lazy dataset after ds.close() could stall on the cluster.
+    ds_e = xr.Dataset(data_vars = var_dict).compute(scheduler = 'synchronous')
     ds.close()
 
-    ds_e = xr.Dataset(data_vars = var_dict)
-    ds_e.to_netcdf(fn_out, mode = 'w')
+    # Write under a temporary name and rename when complete: a killed job must not leave a partial
+    # file, because a rerun skips this step whenever fn_out exists.
+    fn_tmp = fn_out + '.tmp'
+    ds_e.to_netcdf(fn_tmp, mode = 'w')
+    os.replace(fn_tmp, fn_out)
     print('Saved %s' % fn_out)
 
     # Remove intermediate files

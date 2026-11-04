@@ -178,5 +178,9 @@ def gen_thermo(config_dict):
                            coords = dict(lon = ("lon", ds[lon_key].data),
                                          lat = ("lat", ds[lat_key].data),
                                          time = ("time", ds_times.astype('datetime64[ns]'))))
-    ds_thermo.to_netcdf(get_fn_thermo(config_dict))
+    # Write under a temporary name and rename when complete: a killed job must not leave a partial
+    # file, because a rerun skips this step whenever the thermo file exists.
+    fn_thermo_tmp = get_fn_thermo(config_dict) + '.tmp'
+    ds_thermo.to_netcdf(fn_thermo_tmp)
+    os.replace(fn_thermo_tmp, get_fn_thermo(config_dict))
     print('Saved %s' % get_fn_thermo(config_dict))

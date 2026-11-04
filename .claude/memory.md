@@ -619,3 +619,11 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
 - Root: /mnt/share/scratch/users/mfiking/era5_tc_risk_run (~6.5 GB per period, ~75 GB for 1970+). Dry run: 12 periods, 936 tasks (840 L4).
 - Later: copy root/tc_risk/{input,output}/era5 and root/climada/input/era5 into the team folder (cp -rn, cmp), config.json
   inside still shows scratch paths (cosmetic). Pre-1970: END_YEAR=1969 OUTPUT_ROOT=... sbatch run_era5_orchestrator.sbatch.
+- 13:04 LAUNCHED: Slurm 1725452 (long.q), jobmon wf 649045, log /mnt/share/scratch/users/mfiking/era5_tc_risk_orchestrator_1725452.log.
+  13:11: L1 12/12, L2 72/72 (336 files), L3 8/12 done, L4 70 running; 2025-2025 draws fast (NA 14 storms, seeds ~1.2k).
+  No SemLock, nothing in team. Watcher waits for launcher end; then check 8400 markers + failures.
+- 13:50 wf 649045 ended E: 7000/8400 draws. 1990-1994 + 1995-1999 had 0 draws: L3 first attempt stalled (30m TIMEOUT)
+  after writing a partial 6.7 KB env_wnd file; jobmon retry skipped env wind (file exists) -> L4 (140 tasks) failed.
+  Fix (vendored): env_wind final write computes in memory before ds.close(), writes .tmp then os.replace; calc_thermo
+  same atomic write (env_wind.py is CRLF - kept). Removed the 12 partial 1990s env_wnd files in scratch; thermo kept.
+  Rerun: START_LEVEL=3 START_YEAR=1990 END_YEAR=1999 RESUME=1 OUTPUT_ROOT=... sbatch run_era5_orchestrator.sbatch
