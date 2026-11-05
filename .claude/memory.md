@@ -776,3 +776,10 @@ see .claude/memory.md end-of-day 2026-11-04 entry."
 - 22:45 CMIP6 landfall-share RESOLVED (center_over_land 2070342): track centres over land at >=17 m/s, CMIP6 MPI / ERA5 tc_risk / IBTrACS:
   EP 35/40/14, NA 79/76/46, NI 88/90/49, SI 55/44/28, WP 65/69/48, SP 9/5/35 (SP differs by basin definition: tc_risk SP starts 180E).
   => tc_risk tracks cross land 1.5-2.5x more than observed; CLIMADA land check is fine. Expect ERA5/CMIP6 exposure > IBTrACS; mention in bcreiner msg.
+- 23:00 ERA5 0.25 pilot (2005) DONE: wf 649220 status D, 700/700 markers, 1h49m. L2 <=12.1GB/3min, L3 11.7GB/20min,
+  L4 (50 draws) 6.4-8.2GB/40-82min. ERA5_RESOURCES deg0p25 set to l2 18G/45m, l3 24G/1h30m, l4 16G/3h (commit 88ceddf).
+  Disk: ~8.5 GB/year (6.1G staged input + 2.1G output + 0.35G climada) -> ~640 GB for 1950-2025. Scratch share has only 525 GB free
+  (shared by all users) -> full 0.25 run must NOT go to scratch. Team mount 8.2 TB free; tropical-storms/ is group-writable (tc_risk/ still
+  bcreiner 755). DECISION FOR USER: output root for 0.25 (team, e.g. tropical-storms/era5_deg0p25_run, or wait for tc_risk/ access).
+  Launch when 1.0 done (user order): OUTPUT_ROOT=<root> ERA5_TIME_BINS=.../era5_ibtracs_all_agency_time_bins_1yr_deg0p25.csv
+  ERA5_VARIANTS=deg0p25 DRAWS_PER_BATCH=50 sbatch run_era5_orchestrator.sbatch (dry run first).
