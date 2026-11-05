@@ -44,6 +44,7 @@ year_basin_combinations = pd.DataFrame(
     [(year, basin) for year in YEARS for basin in BASINS],
     columns=['year', 'basin'],
 )
+year_basin_combinations = cfg.filter_tasks(year_basin_combinations)
 
 year_basin_combinations['runtime'] = '5m'
 year_basin_combinations['memory'] = '15G'

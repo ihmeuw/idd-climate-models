@@ -10,10 +10,16 @@ variable IBTRACS_VARIANT. Launchers pass it on to each task's command, so a whol
                 totals from 1950; outputs climada/output/ibtracs_all_stage*
 
 Run a launcher for the all-agency variant with:  IBTRACS_VARIANT=all_agencies python 0X_..._launcher.py
+
+Optional, for reruns kept apart from the main outputs:
+  IBTRACS_OUTPUT_ROOT  folder holding the stage folders (default .../tropical-storms/climada/output)
+  IBTRACS_TASKS_CSV    csv with columns year,basin; launchers only submit tasks for those basin-years
 """
 import os
 import sys
 from pathlib import Path
+
+import pandas as pd
 
 IBTRACS_VARIANT = os.environ.get("IBTRACS_VARIANT", "official")
 if IBTRACS_VARIANT not in ("official", "all_agencies"):
@@ -21,7 +27,9 @@ if IBTRACS_VARIANT not in ("official", "all_agencies"):
 IS_ALL = IBTRACS_VARIANT == "all_agencies"
 
 MODEL_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms")
-OUTPUT_ROOT = MODEL_ROOT / "climada" / "output"
+_OUTPUT_ROOT_ENV = os.environ.get("IBTRACS_OUTPUT_ROOT")
+OUTPUT_ROOT = Path(_OUTPUT_ROOT_ENV) if _OUTPUT_ROOT_ENV else MODEL_ROOT / "climada" / "output"
+TASKS_CSV = os.environ.get("IBTRACS_TASKS_CSV")
 
 # Folder level under each stage root: <stage root>/ibtracs/<VARIANT_LABEL>/historical/...
 SOURCE_ID = "ibtracs"
@@ -47,6 +55,18 @@ def stage_root(name: str) -> Path:
     return OUTPUT_ROOT / f"{_PREFIX}_{name}"
 
 
+def filter_tasks(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep only the basin-years listed in IBTRACS_TASKS_CSV (all rows when it is not set)."""
+    if not TASKS_CSV:
+        return df
+    keep = pd.read_csv(TASKS_CSV, keep_default_na=False)  # keep basin "NA" as a string
+    keep = set(zip(keep["year"].astype(int), keep["basin"]))
+    out = df[[(int(y), b) in keep for y, b in zip(df["year"], df["basin"])]]
+    print(f"IBTRACS_TASKS_CSV {TASKS_CSV}: kept {len(out)} of {len(df)} tasks")
+    return out
+
+
 def task_command(main_script: Path) -> str:
-    """Start of a task command: same variant and same python (the launcher's environment) as the launcher."""
-    return f"env IBTRACS_VARIANT={IBTRACS_VARIANT} {sys.executable} {main_script}"
+    """Start of a task command: same variant, output root and python (the launcher's environment) as the launcher."""
+    root = f" IBTRACS_OUTPUT_ROOT={OUTPUT_ROOT}" if _OUTPUT_ROOT_ENV else ""
+    return f"env IBTRACS_VARIANT={IBTRACS_VARIANT}{root} {sys.executable} {main_script}"

@@ -61,6 +61,7 @@ for pf in parquet_files:
         print(f"Error reading {pf}: {e}")
 full_df = pd.concat(dfs, ignore_index=True)
 full_df = full_df[["storm_id", "year", "basin"]].drop_duplicates()
+full_df = cfg.filter_tasks(full_df)
 
 # Flat 5-min / 5G defaults — most historical storms are small.
 full_df['runtime'] = '5m'

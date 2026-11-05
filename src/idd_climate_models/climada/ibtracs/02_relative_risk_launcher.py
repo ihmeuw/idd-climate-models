@@ -43,6 +43,7 @@ year_basin_rr_combinations = pd.DataFrame(
     [(year, basin, rr) for year in YEARS for basin in BASINS for rr in RELATIVE_RISKS],
     columns=['year', 'basin', 'relative_risk'],
 )
+year_basin_rr_combinations = cfg.filter_tasks(year_basin_rr_combinations)
 
 # Flat 5-min / 5G defaults — historical basins are small enough that the
 # scaled runtime/memory rarely fires (resource_scales below).

@@ -1150,6 +1150,12 @@ def process_single_storm(
         print(f"✅ Skipping {storm_id}, intensity and exposure already processed")
         return None
 
+    # Basins other than NA work in 0-360 longitude (land polygons in GDF_PATH, stage 3). CLIMADA gives IBTrACS
+    # tracks in -180..180, so EP storms and SP/WP storms east of 180 came in with negative longitudes, never
+    # met land in the landfall check and were all dropped. Put the track in 0-360 before building its grid.
+    if basin != "NA":
+        storm_event = storm_event.assign_coords(lon=storm_event["lon"] % 360)
+
     centroids = generate_storm_specific_basin(storm_event, res=RESOLUTION, buffer_deg=5.0)
     tc_tracks = prepare_track_for_climada(storm_event)
     haz = generate_hazard_per_track(tc_tracks, centroids)

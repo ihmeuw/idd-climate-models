@@ -3,6 +3,7 @@
 # Each launcher waits for its jobmon workflow; the chain stops at the first stage that does not finish
 # with status D. Launchers skip work already on disk, so resubmitting resumes where it stopped.
 # Usage: IBTRACS_VARIANT=all_agencies sbatch run_ibtracs_chain.sbatch   (FROM_STEP=<n> to start later)
+# Optional: IBTRACS_OUTPUT_ROOT=<folder> (stage folders go there), IBTRACS_TASKS_CSV=<csv of year,basin> (only those)
 #SBATCH -J ibtracs_chain
 #SBATCH -p long.q
 #SBATCH -A proj_rapidresponse
@@ -25,6 +26,7 @@ STEPS=(
   "04_admin_level_exposure_b_launcher.py --admin_level 1"
 )
 echo "IBTrACS chain ($IBTRACS_VARIANT) on $(hostname) $(date); git $(git -C $D rev-parse --short HEAD)"
+echo "output root: ${IBTRACS_OUTPUT_ROOT:-default team folder}; tasks: ${IBTRACS_TASKS_CSV:-all basin-years}"
 for i in "${!STEPS[@]}"; do
   [ $i -lt ${FROM_STEP:-0} ] && continue
   echo; echo "===== step $i: ${STEPS[$i]} ($(date))"

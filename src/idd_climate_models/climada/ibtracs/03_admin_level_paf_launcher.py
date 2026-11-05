@@ -43,10 +43,12 @@ year_basin_rr_combinations = pd.DataFrame(
     [(year, basin, rr) for year in YEARS for basin in BASINS for rr in RELATIVE_RISKS],
     columns=['year', 'basin', 'relative_risk'],
 )
+year_basin_rr_combinations = cfg.filter_tasks(year_basin_rr_combinations)
 
-# Flat 3-min / 15G defaults (historical year, single basin)
-year_basin_rr_combinations['runtime'] = '3m'
-year_basin_rr_combinations['memory'] = '20G'
+# Flat 10-min / 30G start (historical year, single basin); retries scale memory and runtime by 1.5.
+# 20G with jobmon's default scaling (20 -> 30 -> 45G) left NA/NI basin-years out of memory (peak ~44G).
+year_basin_rr_combinations['runtime'] = '10m'
+year_basin_rr_combinations['memory'] = '30G'
 
 
 ############################################################################
@@ -101,6 +103,11 @@ for _, config in unique_configs.iterrows():
             "runtime": f"{int(config['runtime'].replace('m', ''))}m",
             "project": project,
         },
+        default_resource_scales={
+            "memory": lambda x: int(x * 1.5),
+            "runtime": lambda x: int(x * 1.5),
+        },
+        max_attempts=5,
         command_template=(
             f"{cfg.task_command(MAIN_SCRIPT)} "
             "--year {year} "
