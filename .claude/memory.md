@@ -793,3 +793,23 @@ see .claude/memory.md end-of-day 2026-11-04 entry."
   12 stray team files climada/input/era5/ERA5/deg1p0/historical/1950-1954/{AU,EP,NA,NI,SP,WP}/ are the constant-count converted
   test (draws 0-1, e.g. EP 17/yr) — NOT needed, and they share names with the real all-agency 1950-1954 inputs (EP 38 storms vs 85),
   so they must be removed before copying ERA5 inputs into the team folder. Delete given to user.
+
+## 00:30 2026-11-05 ERA5 0.25 FULL RUN LAUNCHED (chunked) + 1.0 CLIMADA stage 1 nearly done
+- User cleaned scratch: 701 GB free; stray team climada/input/era5/ERA5 removed; era5_tc_risk_run & era5_pipeline_test deleted.
+- New run_era5_chunked.sbatch (commits 3a.. / 3faf57e): 15-yr chunks, verify 100 markers per basin-year with storms, then delete that
+  chunk's staged ERA5_*.nc inputs; combine to 5-yr at end. First submit 2079754 failed at bind (L3 runtime "1h30m" invalid) -> fixed "90m".
+- 0.25 run: Slurm 2079775, log /mnt/share/scratch/users/mfiking/era5_chunked_2079775.log, root
+  /mnt/share/scratch/users/mfiking/era5_tc_risk_run_ibtracs_all_deg0p25. Resume: same env + CHUNKS="<from failed chunk> ...".
+  Log is grep-buffered (orchestrator lines appear late); check squeue/markers instead.
+- ERA5 1.0 CLIMADA stage 1 (wf 649223): 1902/2220 done, 0 fatal, 112 timeout retries (rt90 bin too short for ERA5; retries 130/200 min).
+- 00:40 2026-11-05 Throttled delete (user request) of scratch climada_storm_intensity, climada_outputs_stage_0, climada_test4
+  (old CMIP6 test zarrs): Slurm 2081263, script /mnt/share/scratch/users/mfiking/slow_delete.sbatch (500 files / 2 s, nice+ionice idle),
+  log /mnt/share/scratch/users/mfiking/slow_delete_2081263.log, running count in .slow_delete_count_2081263. Faster: BATCH/SLEEP env.
+
+## 00:45 2026-11-05 USER OFF until morning. Morning checklist:
+1. ERA5 1.0 CLIMADA chain 2053084: grep "=====" /mnt/share/scratch/users/mfiking/climada_chain_2053084.log (resume FROM_STEP=<n> CLIMADA_SOURCE=era5 STAGE1_ARGS="--memory_gb 60").
+   If done: by-country ERA5 (mean+spread) vs ibtracs_all (main) / official (secondary), fill bcreiner draft; note tc_risk land-crossing bias.
+2. ERA5 0.25 chunked 2079775: squeue + grep "=====" era5_chunked_2079775.log; resume with same env + CHUNKS from failed chunk.
+3. Slow delete 2081263: slow_delete_2081263.log / .slow_delete_count_2081263.
+4. bedalton message ready (user sends). Before 0.25 CLIMADA: own suffix (_era5_deg0p25) + deg0p25 rows in an ERA5 draw table.
+RESUME PROMPT: "Continue idd-climate-models: check ERA5 1.0 CLIMADA chain 2053084, ERA5 0.25 chunked run 2079775, slow delete 2081263; see .claude/memory.md 2026-11-05 entries."
