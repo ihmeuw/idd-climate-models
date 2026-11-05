@@ -36,6 +36,8 @@ parser.add_argument("--basin", type=str, required=True, help="Basin")
 parser.add_argument("--year", type=int, default=None, help="Only this year of batch_year (default: all)")
 parser.add_argument("--num_cores", type=int, required=True, help="Years processed in parallel")
 parser.add_argument("--admin_level", type=int, required=False, default=0, choices=[0, 1], help="Admin level (0 or 1)")
+parser.add_argument("--storm_draws", type=str, default=None,
+                    help="Only storm draws A-B (inclusive storm draw numbers), e.g. 1-25 (default: every storm draw of the combo)")
 
 # Parse arguments (module level: the admin level sets the paths below)
 args = parser.parse_args()
@@ -798,10 +800,18 @@ def main(
     num_cores: int,
     year: int | None = None,
     save_root: Path = SAVE_ROOT,
+    storm_draws: str | None = None,
 ):
     """Write the per-admin PAF parquets of every storm draw x cause of one combo
     (or one year of it), for the (job, year) pairs not yet complete."""
     jobs = combo_jobs(source_id, variant_label)
+    if storm_draws:
+        # One group of storm draws: a task holding every draw x cause of a combo-year in memory runs out of memory
+        # when the combo has many storm draws (ERA5: all 100 belong to one source).
+        lo, hi = map(int, storm_draws.split("-"))
+        jobs = [job for job in jobs if lo <= int(job[0].removeprefix("storm_draw_")) <= hi]
+        if not jobs:
+            raise SystemExit(f"--storm_draws {storm_draws}: no storm draws of {source_id}/{variant_label} in that range")
     start_year, end_year = map(int, batch_year.split("-"))
 
     years = [year] if year is not None else list(range(start_year, end_year + 1))
@@ -856,4 +866,5 @@ main(
     basin=args.basin,
     num_cores=args.num_cores,
     year=args.year,
+    storm_draws=args.storm_draws,
 )

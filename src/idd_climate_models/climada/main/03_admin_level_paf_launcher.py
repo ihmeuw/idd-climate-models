@@ -18,6 +18,10 @@ parser.add_argument("--runtime_factor", type=float, default=1.5,
                     help="safety factor on the estimated (combo, year) runtime (x1.75 on retry)")
 parser.add_argument("--max_concurrent", type=int, default=300,
                     help="max tasks running at once (caps the load on the shared filesystem)")
+parser.add_argument("--draws_per_task", type=int, default=None,
+                    help="split each (combo, year) into tasks of this many storm draws (default: 25 for era5, all for cmip6). "
+                         "A task holds every draw x cause of its combo-year in memory; the basin memory below is "
+                         "calibrated on CMIP6 combos (~25 storm draws each), while an ERA5 combo has all 100.")
 parser.add_argument("--dry_run", action="store_true",
                     help="build the task list and print it; do not bind or submit anything")
 args = parser.parse_args()
@@ -149,17 +153,36 @@ if args.combo:
 # (storm draw, cause) outputs is missing; the worker computes only those.
 # Each check is one NFS round trip (~15 ms), so the scan runs in threads.
 combos = final_long.groupby(UNIQUE_KEYS, sort=False)
+DRAWS_PER_TASK = args.draws_per_task if args.draws_per_task is not None else (25 if src.IS_ERA5 else 0)
+
+
+def draw_groups(rows: pd.DataFrame) -> list[tuple[str, pd.DataFrame]]:
+    """[("", rows)] when not splitting; else [("A-B", rows of storm draws A..B)], DRAWS_PER_TASK draws each."""
+    if not DRAWS_PER_TASK:
+        return [("", rows)]
+    nums = sorted(rows["storm_draw"].str.removeprefix("storm_draw_").astype(int).unique())
+    out = []
+    for i in range(0, len(nums), DRAWS_PER_TASK):
+        chunk = nums[i:i + DRAWS_PER_TASK]
+        sel = rows["storm_draw"].str.removeprefix("storm_draw_").astype(int).isin(chunk)
+        out.append((f"{chunk[0]}-{chunk[-1]}", rows[sel]))
+    return out
+
+
 combo_years = [
-    (key, rows, year)
+    (key, group_rows, year, group)
     for key, rows in combos
+    for group, group_rows in draw_groups(rows)
     for year in range(int(key[3][:4]), int(key[3][5:]) + 1)
 ]
 with ThreadPoolExecutor(max_workers=32) as pool:
     done_flags = list(pool.map(lambda kry: combo_year_is_complete(kry[1], kry[2]), combo_years))
 remaining = pd.DataFrame(
-    [(*key, year, len(rows)) for (key, rows, year), done in zip(combo_years, done_flags) if not done],
-    columns=UNIQUE_KEYS + ["year", "n_jobs"],
+    [(*key, year, group, len(rows)) for (key, rows, year, group), done in zip(combo_years, done_flags) if not done],
+    columns=UNIQUE_KEYS + ["year", "storm_draws", "n_jobs"],
 )
+if DRAWS_PER_TASK:
+    print(f"Storm draws split into groups of {DRAWS_PER_TASK} per (combo, year) task")
 print(f"Completion scan: {len(combo_years) - len(remaining)} / {len(combo_years)} (combo, year) pairs "
       f"already done on disk; {len(remaining)} to submit ({remaining[UNIQUE_KEYS].drop_duplicates().shape[0]} combos).")
 
@@ -241,8 +264,10 @@ for (memory_gb, runtime_min), _ in remaining.groupby(["memory_gb", "runtime_min"
             "--year {year} "
             "--num_cores {num_cores} "
             f"--admin_level {ADMIN_LEVEL}"
+            + (" --storm_draws {storm_draws}" if DRAWS_PER_TASK else "")
         ),
-        node_args=["source_id", "variant_label", "experiment_id", "batch_year", "basin", "year", "num_cores"],
+        node_args=["source_id", "variant_label", "experiment_id", "batch_year", "basin", "year", "num_cores"]
+        + (["storm_draws"] if DRAWS_PER_TASK else []),
         task_args=[],
         op_args=[],
     )
@@ -252,6 +277,7 @@ tasks = [
         name=(
             f"CLIMADA_stage3_a{ADMIN_LEVEL}_{row.source_id}_{row.variant_label}_"
             f"{row.experiment_id}_{row.batch_year}_{row.basin}_{row.year}"
+            + (f"_d{row.storm_draws}" if DRAWS_PER_TASK else "")
         ),
         source_id=row.source_id,
         variant_label=row.variant_label,
@@ -260,6 +286,7 @@ tasks = [
         basin=row.basin,
         year=row.year,
         num_cores=args.cores,
+        **({"storm_draws": row.storm_draws} if DRAWS_PER_TASK else {}),
     )
     for row in remaining.itertuples(index=False)
 ]
