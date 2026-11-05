@@ -49,12 +49,14 @@ hard_coded_level_4_memory = "35G"
 hard_coded_level_4_dask_memory = hard_coded_level_4_memory
 ERA5_LEVEL_4_MEMORY = "12G"  # job memory and dask total for ERA5 Level 4 (10 draws per task)
 # ERA5 job resources per resolution and level. deg1p0 from the 1.0 deg runs; deg0p25 from its 2005 pilot
-# (wf 649220: L2 <=12.1 GB / 3 min, L3 11.7 GB / 20 min, L4 50 draws 6.4-8.2 GB / 40-82 min) plus headroom.
+# (wf 649220: L2 <=12.1 GB / 3 min, L3 11.7 GB / 20 min, L4 50 draws 40-82 min at 64G) plus headroom.
 ERA5_RESOURCES = {
     "deg1p0": {"l2": {"memory": "4G", "runtime": "30m"}, "l3": {"memory": "10G", "runtime": "30m"},
                "l4": {"memory": ERA5_LEVEL_4_MEMORY, "runtime": "1h"}},
     "deg0p25": {"l2": {"memory": "18G", "runtime": "45m"}, "l3": {"memory": "24G", "runtime": "90m"},
-                "l4": {"memory": "16G", "runtime": "3h"}},
+                "l4": {"memory": "48G", "runtime": "3h"}},
+# Level 4 memory is also the dask total, split over tc_risk_n_procs (4) workers: each worker loads the 0.25 deg
+# thermo + env_wnd fields, so 16G (3.6 GB/worker) killed every worker within seconds; 48G (10.8 GB/worker) runs.
 }
 
 BUFFER = 0.2
