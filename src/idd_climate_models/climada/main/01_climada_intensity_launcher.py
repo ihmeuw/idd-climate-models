@@ -10,6 +10,7 @@ from pathlib import Path
 import xarray as xr  # type: ignore
 from rra_tools.parallel import run_parallel  # type: ignore
 
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 from stage1_run_config import (
     LEGACY_RUN_CONFIG,
     add_run_option_args,
@@ -55,7 +56,7 @@ DRAW_BATCHES = [
     for i in range(0, DRAWS_TOTAL, DRAWS_PER_BATCH)
 ]
 
-ROOT_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/input/cmip6/")
+ROOT_PATH = src.INPUT_ROOT
 
 
 def read_custom_tracks_nc(
@@ -133,7 +134,7 @@ def assign_run_resources(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # Read in paths
-meta_df = pd.read_csv("/mnt/team/rapidresponse/pub/tropical-storms/climada/input/cmip6/level_4_task_assignments.csv")
+meta_df = pd.read_csv(src.TASKS_CSV)
 meta_df = meta_df.drop(columns=["task_id", "draw"]).drop_duplicates()
 
 
@@ -305,7 +306,7 @@ for _, config in unique_configs.iterrows():
             "project": project,
         },
         command_template=(
-            f"python {MAIN_SCRIPT} "
+            f"{src.PYTHON} {MAIN_SCRIPT} "
             "--source_id {source_id} "
             "--variant_label {variant_label} "
             "--experiment_id {experiment_id} "

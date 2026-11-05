@@ -59,15 +59,15 @@ group_id = args.group_id
 ADMIN_LEVEL = args.admin_level
 
 
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
+
 # Constants
-ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage1_v3")
-SAVE_ROOT = Path(
-    f"/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage4a_metadata_v3_admin{ADMIN_LEVEL}"
-)
+ROOT = src.out("stage1_v3")
+SAVE_ROOT = src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}")
 
 GDF_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/")
 GRIDED_POP_PATH = Path("/mnt/team/rapidresponse/pub/population-model/results/2026_05_16/")
-POP_TOTALS_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/fhs_population_2023_all_years.parquet")
+POP_TOTALS_PATH = src.POP_TOTALS_PATH
 ANTIMERIDIAN = LineString([(180, -90), (180, 90)])
 SHP_PATH_NORMALIZED_A0 = Path(
     "/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84_admin0_normalized.parquet"

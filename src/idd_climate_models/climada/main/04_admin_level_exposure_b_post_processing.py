@@ -27,6 +27,7 @@ import time
 import pyarrow as pa  # type: ignore
 import pyarrow.parquet as pq  # type: ignore
 from rra_tools.parallel import run_parallel  # type: ignore
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--admin_level", type=int, default=0, choices=[0, 1])
@@ -35,11 +36,11 @@ ADMIN_LEVEL = args.admin_level
 
 CLIMADA_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada")
 COMPILED_4A_PARQUET = (
-    CLIMADA_ROOT / "output" / f"stage4a_metadata_v3_admin{ADMIN_LEVEL}"
+    src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}")
     / "compiled_admin_level_metadata.parquet"
 )
 
-SAVE_ROOT = CLIMADA_ROOT / "output" / f"stage4b_v3_admin{ADMIN_LEVEL}"
+SAVE_ROOT = src.out(f"stage4b_v3_admin{ADMIN_LEVEL}")
 CONSOLIDATED_DIR = SAVE_ROOT / "_consolidated"
 CONSOLIDATED_PARQUET = CONSOLIDATED_DIR / "storm_exposure_all.parquet"
 PARTS_DIR = CONSOLIDATED_DIR / "parts"

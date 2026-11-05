@@ -18,10 +18,12 @@ from rra_tools.parallel import run_parallel  # type: ignore
 from storm_zarr import open_storm
 from rasterra import RasterArray  # type: ignore
 
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
+
 # Constants
-ROOT_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage1_v3")
-SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage2_v3")
-STORM_DRAW_TABLE_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/storm_draw_table.csv")
+ROOT_PATH = src.out("stage1_v3")
+SAVE_ROOT = src.out("stage2_v3")
+STORM_DRAW_TABLE_PATH = src.STORM_DRAW_TABLE_PATH
 # Causes in storm_draw_table.csv; each storm draw has one RR sample per cause.
 RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
 N_DRAWS = 100  # stage 1 draws per combo; each output is their mean

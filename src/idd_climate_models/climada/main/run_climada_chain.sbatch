@@ -1,0 +1,43 @@
+#!/bin/bash
+# Run the CLIMADA stages in order for one track source (CLIMADA_SOURCE, required: cmip6 or era5):
+#   1 intensity -> 2 relative risk (+ Stage 3 count parquets) -> 3 PAF (admin 0, 1) -> 4A (admin 0+1) -> 4B (admin 0, 1)
+# Each launcher waits for its jobmon workflow. A step passes when the launcher exits 0 and its workflow (if it
+# submitted one) finished with status D; otherwise the chain stops. Launchers skip work already on disk, so
+# resubmitting resumes: FROM_STEP=<n> skips the steps before n.
+# Usage: CLIMADA_SOURCE=era5 sbatch run_climada_chain.sbatch
+#SBATCH -J climada_chain
+#SBATCH -p long.q
+#SBATCH -A proj_rapidresponse
+#SBATCH -c 1
+#SBATCH --mem=24G
+#SBATCH -t 14-00:00:00
+#SBATCH -o /mnt/share/scratch/users/%u/climada_chain_%j.log
+set -uo pipefail
+D=/mnt/share/homes/mfiking/github_repos/idd-climate-models/src/idd_climate_models/climada/main
+# Launchers start tasks with `python`; it must be climada_env's.
+export PATH=/mnt/share/code/mfiking/miniconda3/envs/climada_env/bin:$PATH
+export CLIMADA_SOURCE=${CLIMADA_SOURCE:?set CLIMADA_SOURCE=era5 or cmip6} PYTHONUNBUFFERED=1
+cd $D
+STEPS=(
+  "01_climada_intensity_launcher.py --reestimate_central_pressure"
+  "02_relative_risk_launcher.py"
+  "03_admin_level_paf_launcher.py --admin_level 0"
+  "03_admin_level_paf_launcher.py --admin_level 1"
+  "04_admin_level_exposure_a_launcher.py"
+  "04_admin_level_exposure_b_launcher.py --admin_level 0"
+  "04_admin_level_exposure_b_launcher.py --admin_level 1"
+)
+echo "CLIMADA chain ($CLIMADA_SOURCE) on $(hostname) $(date); git $(git -C $D rev-parse --short HEAD)"
+for i in "${!STEPS[@]}"; do
+  [ $i -lt ${FROM_STEP:-0} ] && continue
+  echo; echo "===== step $i: ${STEPS[$i]} ($(date))"
+  LOG=$(mktemp -p /mnt/share/scratch/users/$USER climada_chain_step${i}_XXXX.log)
+  python ${STEPS[$i]} 2>&1 | tee $LOG | grep -vE "getfattr|^\{'|it/s\]|s/it\]"
+  rc=${PIPESTATUS[0]}
+  if [ $rc -eq 0 ] && { grep -q "completed with status D" $LOG || ! grep -q "completed with status" $LOG; }; then
+    echo "===== step $i done ($(date))"
+  else
+    echo "===== step $i did NOT finish (exit $rc); stopping. Resume with FROM_STEP=$i"; exit 1
+  fi
+done
+echo; echo "CLIMADA chain complete $(date)"

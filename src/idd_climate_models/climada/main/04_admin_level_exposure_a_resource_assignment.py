@@ -30,6 +30,7 @@ import pandas as pd
 from pathlib import Path
 from rra_tools.parallel import run_parallel  # type: ignore
 from rasterra import RasterArray  # type: ignore
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--admin_level", type=int, default=0, choices=[0, 1])
@@ -40,11 +41,11 @@ ADMIN_LEVEL = args.admin_level
 # Constants
 # ----------------------------------------------------------------------
 CLIMADA_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada")
-SAVE_ROOT = CLIMADA_ROOT / "output" / f"stage4a_metadata_v3_admin{ADMIN_LEVEL}"
-META_CSV = CLIMADA_ROOT / "input" / "cmip6" / "level_4_task_assignments.csv"
+SAVE_ROOT = src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}")
+META_CSV = src.TASKS_CSV
 
 DRAWS = list(range(100))
-BASELINE_BATCH_YEAR = "1965-1969"  # historical baseline; excluded from stage 4
+BASELINE_BATCH_YEAR = src.BASELINE_BATCH_YEAR  # historical baseline (cmip6); excluded from stage 4
 
 PIXEL_SIZE_M = 100
 PIXEL_AREA_M2 = PIXEL_SIZE_M ** 2  # 100 m × 100 m = 10,000 m²
@@ -124,7 +125,7 @@ def enumerate_paths() -> list[tuple[Path, int]]:
         "scenario": "experiment_id",
         "time_period": "batch_year",
     })
-    meta = meta[meta["batch_year"] != BASELINE_BATCH_YEAR].reset_index(drop=True)
+    meta = src.drop_baseline(meta).reset_index(drop=True)
 
     full_tasks = (
         meta

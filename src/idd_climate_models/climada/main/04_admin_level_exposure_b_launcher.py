@@ -6,6 +6,8 @@ import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
 from pathlib import Path
 
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
+
 parser = argparse.ArgumentParser(description="Launch stage 4B for one admin level")
 parser.add_argument("--admin_level", type=int, required=True, choices=[0, 1],
                     help="Selects the 4A resource parquet, the output root and the "
@@ -56,11 +58,11 @@ GROUP_RESOURCES = {
 MIN_RUNTIME_MIN = 30
 
 CLIMADA_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output")
-SAVE_ROOT = CLIMADA_ROOT / f"stage4b_v3_admin{ADMIN_LEVEL}/"
+SAVE_ROOT = src.out(f"stage4b_v3_admin{ADMIN_LEVEL}")
 SENTINEL_DIR = SAVE_ROOT / "_sentinels"
 MAX_GROUP_RUNTIME_MIN = 360
 GROUPED_PARQUET_DIR = (
-    CLIMADA_ROOT / f"stage4a_metadata_v3_admin{ADMIN_LEVEL}" / "_workflow_grouped_tasks_4b"
+    src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}") / "_workflow_grouped_tasks_4b"
 )
 
 _GROUP_KEY_COLS = [
@@ -129,7 +131,7 @@ def assign_groups(
 
 # Read resource parquet — keep integer columns numeric for grouping.
 meta_df = pd.read_parquet(
-    CLIMADA_ROOT / f"stage4a_metadata_v3_admin{ADMIN_LEVEL}" / "resource_estimation_all_storms.parquet"
+    src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}") / "resource_estimation_all_storms.parquet"
 )
 
 meta_df["basin"] = meta_df["basin"].fillna("NA")
@@ -277,7 +279,7 @@ for _, config in unique_configs.iterrows():
         },
         max_attempts=3,
         command_template=(
-            f"python {MAIN_SCRIPT} "
+            f"{src.PYTHON} {MAIN_SCRIPT} "
             f"--grouped_tasks_parquet {grouped_parquet_path} "
             "--group_id {group_id} "
             f"--admin_level {ADMIN_LEVEL}"
@@ -323,7 +325,7 @@ post_processing_template = tool.get_task_template(
     },
     max_attempts=2,
     command_template=(
-        f"python {POST_PROCESSING_SCRIPT} "
+        f"{src.PYTHON} {POST_PROCESSING_SCRIPT} "
         f"--admin_level {ADMIN_LEVEL}"
     ),
     node_args=[],

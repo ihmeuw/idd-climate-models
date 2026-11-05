@@ -5,6 +5,8 @@ import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
 from pathlib import Path
 
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
+
 parser = argparse.ArgumentParser(description="Launch CLIMADA stage 3 (one task per combo)")
 parser.add_argument("--admin_level", type=int, required=True, choices=[0, 1])
 parser.add_argument("--pilot", type=int, default=0,
@@ -23,13 +25,11 @@ ADMIN_LEVEL = args.admin_level
 
 RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
 
-STORM_DRAW_TABLE_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/storm_draw_table.csv")
+STORM_DRAW_TABLE_PATH = src.STORM_DRAW_TABLE_PATH
 
 if ADMIN_LEVEL == 0:
-    SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage3_v3_admin0/")
-    META_PARQUET = Path(
-        "/mnt/team/rapidresponse/pub/tropical-storms/climada/output/storm_draw_admin0_count_v3.parquet"
-    )
+    SAVE_ROOT = src.out("stage3_v3_admin0")
+    META_PARQUET = src.out_file("storm_draw_admin0_count_v3", ".parquet")
     GENERATE_SCRIPT = Path(__file__).resolve().parent.parent / "prep" / "generate_storm_draw_admin0_count.py"
     # basin: (memory GB, per-job runtime min). Calibrated on the v3 combo-year run
     # (wf 638563, 16,968 tasks, 2026-10-17): memory = 1.1 x peak (GiB); runtime
@@ -44,10 +44,8 @@ if ADMIN_LEVEL == 0:
         "SI": (25, 20), "SP": (18, 15), "WP": (32, 40),
     }
 else:
-    SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage3_v3_admin1/")
-    META_PARQUET = Path(
-        "/mnt/team/rapidresponse/pub/tropical-storms/climada/output/storm_draw_admin1_count_v3.parquet"
-    )
+    SAVE_ROOT = src.out("stage3_v3_admin1")
+    META_PARQUET = src.out_file("storm_draw_admin1_count_v3", ".parquet")
     GENERATE_SCRIPT = Path(__file__).resolve().parent.parent / "prep" / "generate_storm_draw_admin1_count.py"
     # Same calibration on the v3 admin 1 run (wf 638562): peak GiB / old -> new
     # base: AU 3.5 / 6->3, EP 9.8 / 29->20, NA 5.1 / 20->15, NI 7.1 / 20 (kept;
@@ -234,7 +232,7 @@ for (memory_gb, runtime_min), _ in remaining.groupby(["memory_gb", "runtime_min"
         },
         max_attempts=5,
         command_template=(
-            f"python {MAIN_SCRIPT} "
+            f"{src.PYTHON} {MAIN_SCRIPT} "
             "--source_id {source_id} "
             "--variant_label {variant_label} "
             "--experiment_id {experiment_id} "

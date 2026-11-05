@@ -47,25 +47,19 @@ from shapely.geometry import (  # type: ignore
 )
 from shapely.ops import unary_union  # type: ignore
 
+import sys as _sys
+_sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
+import source_config as src  # noqa: E402  CLIMADA_SOURCE: cmip6 (default) or era5
+
 # ── Paths ────────────────────────────────────────────────────────────────────
-TASK_ASSIGNMENTS_PATH = Path(
-    "/mnt/team/rapidresponse/pub/tropical-storms/climada/input/cmip6/level_4_task_assignments.csv"
-)
-STORM_DRAW_TABLE_PATH = Path(
-    "/mnt/team/rapidresponse/pub/tropical-storms/storm_draw_table.csv"
-)
+TASK_ASSIGNMENTS_PATH = src.TASKS_CSV
+STORM_DRAW_TABLE_PATH = src.STORM_DRAW_TABLE_PATH
 GDF_PATH = Path(
     "/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84_admin1_0_360.parquet"
 )
-PAF_ROOT = Path(
-    "/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage2_v3/"
-)
-STAGE1_ROOT = Path(
-    "/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage1_v3"
-)
-OUTPUT_PATH = Path(
-    "/mnt/team/rapidresponse/pub/tropical-storms/climada/output/storm_draw_admin1_count_v3.parquet"
-)
+PAF_ROOT = src.out("stage2_v3")
+STAGE1_ROOT = src.out("stage1_v3")
+OUTPUT_PATH = src.out_file("storm_draw_admin1_count_v3", ".parquet")
 
 NUM_CORES = 64
 
@@ -209,7 +203,7 @@ def build_full_tasks_df() -> pd.DataFrame:
         "scenario": "experiment_id",
         "time_period": "batch_year",
     })
-    meta_df = meta_df[meta_df["batch_year"] != "1965-1969"].reset_index(drop=True)
+    meta_df = src.drop_baseline(meta_df).reset_index(drop=True)
 
     storm_draw_full = pd.read_csv(STORM_DRAW_TABLE_PATH)
 

@@ -5,6 +5,7 @@ import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
 from pathlib import Path
 
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 from stage1_run_config import require_stage1_complete
 
 parser = argparse.ArgumentParser(description="Launch CLIMADA stage 2 (one task per combo)")
@@ -37,8 +38,8 @@ WORKERS = args.workers or args.cores
 
 RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
 
-ROOT_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/input/cmip6/")
-SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage2_v3/")
+ROOT_PATH = src.INPUT_ROOT
+SAVE_ROOT = src.out("stage2_v3")
 
 
 def _stage2_paf_path(
@@ -91,7 +92,7 @@ def combo_is_complete(rows: pd.DataFrame) -> bool:
     return True
 
 # Read in paths
-meta_df = pd.read_csv("/mnt/team/rapidresponse/pub/tropical-storms/climada/input/cmip6/level_4_task_assignments.csv")
+meta_df = pd.read_csv(src.TASKS_CSV)
 meta_df = meta_df.drop(columns=["task_id", "draw"]).drop_duplicates()
 # replace nan with NA
 meta_df = meta_df.fillna("NA")
@@ -104,12 +105,12 @@ meta_df = meta_df.rename(columns={
     "time_period": "batch_year",
 })
 
-# Exclude the historical-baseline batch (1965-1969). Stage 2 runs on the
+# Exclude the historical-baseline batch (1965-1969, cmip6 only). Stage 2 runs on the
 # projection batches only; the baseline outputs come from a separate workflow.
-meta_df = meta_df[meta_df["batch_year"] != "1965-1969"]
+meta_df = src.drop_baseline(meta_df)
 
 # read in storm draws
-storm_draw_df = pd.read_csv("/mnt/team/rapidresponse/pub/tropical-storms/storm_draw_table.csv")
+storm_draw_df = pd.read_csv(src.STORM_DRAW_TABLE_PATH)
 
 complete_df = meta_df.merge(
     storm_draw_df, 
@@ -265,7 +266,7 @@ task_template = tool.get_task_template(
         "runtime": 1.5,
     },
     command_template=(
-        f"python {MAIN_SCRIPT} "
+        f"{src.PYTHON} {MAIN_SCRIPT} "
         "--source_id {source_id} "
         "--variant_label {variant_label} "
         "--experiment_id {experiment_id} "
@@ -314,10 +315,7 @@ PREP_DIR = Path(__file__).resolve().parent.parent / "prep"
 COUNT_JOBS = {
     level: (
         PREP_DIR / f"generate_storm_draw_admin{level}_count.py",
-        Path(
-            "/mnt/team/rapidresponse/pub/tropical-storms/climada/output/"
-            f"storm_draw_admin{level}_count_v3.parquet"
-        ),
+        src.out_file(f"storm_draw_admin{level}_count_v3", ".parquet"),
     )
     for level in (0, 1)
 }
@@ -337,7 +335,7 @@ count_template = tool.get_task_template(
         "runtime": 1.5,
     },
     max_attempts=2,
-    command_template="python {count_script}",
+    command_template=f"{src.PYTHON} {{count_script}}",
     node_args=["count_script"],
 )
 

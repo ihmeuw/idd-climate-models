@@ -24,6 +24,7 @@ from shapely.geometry import box  # type: ignore
 from affine import Affine  # type: ignore
 from rasterio.errors import WindowError
 
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 from stage1_run_config import (
     DEFAULT_SAVE_ROOT,
     LEGACY_RUN_CONFIG,
@@ -39,7 +40,7 @@ logging.getLogger("climada").setLevel(logging.WARNING)
 
 
 # Constants
-ROOT_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/input/cmip6/")
+ROOT_PATH = src.INPUT_ROOT
 SAVE_ROOT = DEFAULT_SAVE_ROOT
 RESOLUTION = 0.1  # degrees
 GDF_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84.parquet")

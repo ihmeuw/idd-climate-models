@@ -12,7 +12,9 @@ Kept free of heavy imports so launchers can use it without CLIMADA.
 import argparse
 from pathlib import Path
 
-DEFAULT_SAVE_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage1_v3/")
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
+
+DEFAULT_SAVE_ROOT = src.out("stage1_v3")
 
 # m/s -> knots, same factor add_tc_params uses before estimating pressure.
 MS_TO_KN = 1.943844

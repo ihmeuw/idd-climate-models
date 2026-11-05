@@ -6,6 +6,7 @@ import pyarrow.parquet as pq  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
 from pathlib import Path
 
+import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 from stage1_run_config import require_stage1_complete
 
 # ── Admin levels ──────────────────────────────────────────────────────────────
@@ -29,9 +30,7 @@ DRAW_BATCHES = [f"{i}-{i}" for i in range(100)]
 
 
 def save_root_for(admin_level: int) -> Path:
-    return Path(
-        f"/mnt/team/rapidresponse/pub/tropical-storms/climada/output/stage4a_metadata_v3_admin{admin_level}"
-    )
+    return src.out(f"stage4a_metadata_v3_admin{admin_level}")
 
 
 # Grouping: 12 draws per task (MAX_GROUP_RUNTIME_MIN / TASK_RUNTIME_MIN).
@@ -127,9 +126,7 @@ def assign_groups(
 # ---------------------------------------------------------------------------
 # Build full task list
 # ---------------------------------------------------------------------------
-meta_df = pd.read_csv(
-    "/mnt/team/rapidresponse/pub/tropical-storms/climada/input/cmip6/level_4_task_assignments.csv"
-)
+meta_df = pd.read_csv(src.TASKS_CSV)
 meta_df = meta_df.drop(columns=["task_id", "draw"]).drop_duplicates()
 meta_df["basin"] = meta_df["basin"].fillna("NA")
 meta_df = meta_df.rename(columns={
@@ -138,7 +135,7 @@ meta_df = meta_df.rename(columns={
     "scenario": "experiment_id",
     "time_period": "batch_year",
 })
-meta_df = meta_df[meta_df["batch_year"] != "1965-1969"].reset_index(drop=True)
+meta_df = src.drop_baseline(meta_df).reset_index(drop=True)
 
 # Cross-join combos × draws and normalise draw to an integer column.
 full_tasks = (
@@ -249,7 +246,7 @@ def level_tasks(admin_level: int, upstream: list) -> tuple[list, object]:
             },
             max_attempts=5,
             command_template=(
-                f"python {MAIN_SCRIPT} "
+                f"{src.PYTHON} {MAIN_SCRIPT} "
                 f"--grouped_tasks_parquet {grouped_parquet_path} "
                 "--group_id {group_id} "
                 f"--admin_level {admin_level}"
@@ -285,7 +282,7 @@ def level_tasks(admin_level: int, upstream: list) -> tuple[list, object]:
         },
         max_attempts=2,
         command_template=(
-            f"python {RESOURCE_ASSIGNMENT_SCRIPT} "
+            f"{src.PYTHON} {RESOURCE_ASSIGNMENT_SCRIPT} "
             f"--admin_level {admin_level}"
         ),
         node_args=[],
