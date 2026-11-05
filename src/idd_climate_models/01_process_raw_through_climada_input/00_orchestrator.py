@@ -48,13 +48,13 @@ hard_coded_level_4_memory = "35G"
 # hard_coded_level_4_dask_memory = "30G"
 hard_coded_level_4_dask_memory = hard_coded_level_4_memory
 ERA5_LEVEL_4_MEMORY = "12G"  # job memory and dask total for ERA5 Level 4 (10 draws per task)
-# ERA5 job resources per resolution and level. deg1p0 from the 1.0 deg runs; deg0p25 (16x the grid points) is
-# provisional and generous until its one-year pilot is measured.
+# ERA5 job resources per resolution and level. deg1p0 from the 1.0 deg runs; deg0p25 from its 2005 pilot
+# (wf 649220: L2 <=12.1 GB / 3 min, L3 11.7 GB / 20 min, L4 50 draws 6.4-8.2 GB / 40-82 min) plus headroom.
 ERA5_RESOURCES = {
     "deg1p0": {"l2": {"memory": "4G", "runtime": "30m"}, "l3": {"memory": "10G", "runtime": "30m"},
                "l4": {"memory": ERA5_LEVEL_4_MEMORY, "runtime": "1h"}},
-    "deg0p25": {"l2": {"memory": "24G", "runtime": "2h"}, "l3": {"memory": "160G", "runtime": "8h"},
-                "l4": {"memory": "64G", "runtime": "6h"}},
+    "deg0p25": {"l2": {"memory": "18G", "runtime": "45m"}, "l3": {"memory": "24G", "runtime": "1h30m"},
+                "l4": {"memory": "16G", "runtime": "3h"}},
 }
 
 BUFFER = 0.2
