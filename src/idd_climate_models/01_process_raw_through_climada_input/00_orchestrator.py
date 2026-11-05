@@ -48,6 +48,14 @@ hard_coded_level_4_memory = "35G"
 # hard_coded_level_4_dask_memory = "30G"
 hard_coded_level_4_dask_memory = hard_coded_level_4_memory
 ERA5_LEVEL_4_MEMORY = "12G"  # job memory and dask total for ERA5 Level 4 (10 draws per task)
+# ERA5 job resources per resolution and level. deg1p0 from the 1.0 deg runs; deg0p25 (16x the grid points) is
+# provisional and generous until its one-year pilot is measured.
+ERA5_RESOURCES = {
+    "deg1p0": {"l2": {"memory": "4G", "runtime": "30m"}, "l3": {"memory": "10G", "runtime": "30m"},
+               "l4": {"memory": ERA5_LEVEL_4_MEMORY, "runtime": "1h"}},
+    "deg0p25": {"l2": {"memory": "24G", "runtime": "2h"}, "l3": {"memory": "160G", "runtime": "8h"},
+                "l4": {"memory": "64G", "runtime": "6h"}},
+}
 
 BUFFER = 0.2
 project = "proj_rapidresponse"
@@ -93,6 +101,9 @@ _parser.add_argument("--draws_per_batch", type=int, default=DRAWS_PER_BATCH,
                      help="Draws per Level 4 task (e.g. 50 for one-year periods)")
 _parser.add_argument("--start_year", type=int, default=None, help="Only run periods starting in or after this year")
 _parser.add_argument("--end_year", type=int, default=None, help="Only run periods ending in or before this year")
+_parser.add_argument("--era5_variants", nargs="+", default=None, choices=sorted(rfc.ERA5_VARIANT_GRIDS),
+                     help="ERA5 resolutions to run (default rfc.ERA5_RUN_VARIANTS, i.e. deg1p0); the count table "
+                          "must have rows for each")
 _args = _parser.parse_args()
 DATA_SOURCE = _args.data_source
 STARTING_LEVEL = _args.start_level
@@ -115,6 +126,9 @@ if _args.era5_time_bins:
         sys.exit(1)
     _task_env.append(f"{rfc.ERA5_TIME_BINS_ENV}={rfc.ERA5_TIME_BINS_DF_PATH}")
     print(f"ERA5 storm counts: {rfc.ERA5_TIME_BINS_DF_PATH} (wide {rfc.ERA5_TIME_BINS_WIDE_DF_PATH.name})")
+if _args.era5_variants:
+    rfc.ERA5_RUN_VARIANTS = list(_args.era5_variants)
+    print(f"ERA5 resolutions: {rfc.ERA5_RUN_VARIANTS}")
 PYTHON_CMD = f"env {' '.join(_task_env)} {_args.worker_python}"
 
 IS_ERA5 = DATA_SOURCE == "era5"
@@ -805,7 +819,7 @@ if STARTING_LEVEL <= 2:
 
                 if IS_ERA5:
                     # Native ERA5 staging only copies yearly files (test: <=1 min, <0.7 GB per variable)
-                    resources = {"memory": "4G", "cores": 1, "runtime": "30m"}
+                    resources = {"cores": 1, **ERA5_RESOURCES[variant_name]["l2"]}
                 else:
                     resources = get_level2_resources(time_period_str, variable, frequency)
 
@@ -855,7 +869,7 @@ if STARTING_LEVEL <= 3 and ENDING_LEVEL >= 3:
 
         if IS_ERA5:
             # Test at 1.0 deg, 5-year period: 3 min, 1.6 GB
-            resources = {"memory": "10G", "cores": rfc.tc_risk_n_procs + 1, "runtime": "30m"}
+            resources = {"cores": rfc.tc_risk_n_procs + 1, **ERA5_RESOURCES[variant_name]["l3"]}
         else:
             resources = get_level3_resources(time_period_str)
 
@@ -953,8 +967,7 @@ if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
         }
         if IS_ERA5:
             # Test at 1.0 deg: ~50 s per draw, <2 GB for 2 draws (pilot: 4.3 GB for 20 draws)
-            resources['memory'] = ERA5_LEVEL_4_MEMORY
-            resources['runtime'] = '1h'
+            resources.update(ERA5_RESOURCES[variant]['l4'])
 
         basin_task = basin_run_template.create_task(
             compute_resources={
@@ -966,7 +979,7 @@ if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
             },
             data_source=DATA_SOURCE,
             task_id=str(task_id),
-            total_memory=ERA5_LEVEL_4_MEMORY if IS_ERA5 else hard_coded_level_4_dask_memory,
+            total_memory=ERA5_RESOURCES[variant]['l4']['memory'] if IS_ERA5 else hard_coded_level_4_dask_memory,
         )
         all_tasks.append(basin_task)
         

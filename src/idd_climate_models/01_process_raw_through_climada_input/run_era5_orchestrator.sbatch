@@ -37,6 +37,8 @@ EXTRA=()
 [ -n "${DRAWS_PER_BATCH:-}" ] && EXTRA+=(--draws_per_batch "$DRAWS_PER_BATCH")
 # START_YEAR / END_YEAR: only periods inside these years (e.g. START_YEAR=1970, later END_YEAR=1969)
 [ -n "${START_YEAR:-}" ] && EXTRA+=(--start_year "$START_YEAR")
+# ERA5_VARIANTS: resolutions to run, e.g. "deg0p25" (default deg1p0)
+[ -n "${ERA5_VARIANTS:-}" ] && EXTRA+=(--era5_variants $ERA5_VARIANTS)
 [ -n "${END_YEAR:-}" ] && EXTRA+=(--end_year "$END_YEAR")
 echo "ERA5 orchestrator on $(hostname) $(date); output root ${OUTPUT_ROOT:-team folder}; counts ${ERA5_TIME_BINS:-default}; draws/batch ${DRAWS_PER_BATCH:-10}; years ${START_YEAR:-1950}-${END_YEAR:-2025}; git $(git -C $SCRIPT_DIR rev-parse --short HEAD) $(git -C $SCRIPT_DIR status --porcelain | wc -l) uncommitted"
 $ORCH_PY $SCRIPT_DIR/00_orchestrator.py --data_source era5 --start_level ${START_LEVEL:-1} --end_level 4 \
