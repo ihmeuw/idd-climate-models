@@ -773,3 +773,6 @@ Morning checklist: (1) chain log steps done? stage1 markers find .../stage1_v3_e
 by-country ERA5 (mean+spread over draws) vs ibtracs_all (main) and official (secondary); SH compare by country (AU basin).
 RESUME PROMPT: "Continue idd-climate-models: check ERA5 1.0 CLIMADA chain 2053084, 0.25 pilot 2052820, CMIP6 center_over_land 2070342;
 see .claude/memory.md end-of-day 2026-11-04 entry."
+- 22:45 CMIP6 landfall-share RESOLVED (center_over_land 2070342): track centres over land at >=17 m/s, CMIP6 MPI / ERA5 tc_risk / IBTrACS:
+  EP 35/40/14, NA 79/76/46, NI 88/90/49, SI 55/44/28, WP 65/69/48, SP 9/5/35 (SP differs by basin definition: tc_risk SP starts 180E).
+  => tc_risk tracks cross land 1.5-2.5x more than observed; CLIMADA land check is fine. Expect ERA5/CMIP6 exposure > IBTrACS; mention in bcreiner msg.
