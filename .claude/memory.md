@@ -750,3 +750,26 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   0.25 one-year pilot (2005) Slurm 2052820 -> /mnt/share/scratch/users/mfiking/era5_tc_risk_pilot_deg0p25.
 - TODO before 0.25 CLIMADA: storm_draw_table_era5 has only deg1p0 rows, and _era5 roots + stage3 count parquet/4a metadata
   are built once -> give 0.25 its own CLIMADA suffix (e.g. _era5_deg0p25).
+
+## 21:45 2026-11-04 ERA5 1.0 CLIMADA full chain LAUNCHED
+- Pilot (EP 2005-2009 draws 0-1): 83 storms/draw (matches counts), 68-71 landfall, 44 min, 18.8 GB/2 draws, run config = v3.
+- Chain Slurm 2053084 (CLIMADA_SOURCE=era5 STAGE1_ARGS="--memory_gb 60"), log /mnt/share/scratch/users/mfiking/climada_chain_2053084.log,
+  stage 1 wf 649223 (2220 tasks). Outputs team climada/output/stage*_v3*_era5. Resume: FROM_STEP=<n> CLIMADA_SOURCE=era5 sbatch ...
+- Watchers: b2xfi9ozk (all-agency IBTrACS 2019255 end), bfext5ykf (ERA5 chain end), b071eckf1 (0.25 pilot), b1e3rei9x (center-over-land).
+
+## 22:30 2026-11-04 END OF DAY — user back tomorrow morning (2026-11-05)
+User plan: send bedalton the "rerun PAFs" Slack message (drafted in session; IBTrACS official + all-agency both DONE & checked),
+then if ERA5 1.0 CLIMADA is complete, send bcreiner the ERA5 message (drafted with [placeholders] to fill).
+Running on Slurm (survive session end):
+- ERA5 1.0 CLIMADA chain: Slurm 2053084, log /mnt/share/scratch/users/mfiking/climada_chain_2053084.log
+  (22:12: stage 1 5693/11100 draws, 0 failures). Resume if stopped: FROM_STEP=<n> CLIMADA_SOURCE=era5 STAGE1_ARGS="--memory_gb 60" sbatch climada/main/run_climada_chain.sbatch
+- ERA5 0.25 tc_risk pilot (2005): Slurm 2052820, log /mnt/share/scratch/users/mfiking/era5_tc_risk_orchestrator_2052820.log,
+  root /mnt/share/scratch/users/mfiking/era5_tc_risk_pilot_deg0p25 (expect 700 .complete markers). Use its sacct MaxRSS/Elapsed to set
+  ERA5_RESOURCES["deg0p25"] in 00_orchestrator.py before the full 0.25 run.
+- CMIP6 landfall-share test (track-only): Slurm 2070342, log /mnt/share/scratch/users/mfiking/ibtracs_lonfix/validation/center_over_land_2070342.log
+- TE 1950-1969 download 874307 still running.
+Morning checklist: (1) chain log steps done? stage1 markers find .../stage1_v3_era5_log/draw_completion_markers -name 'draw_*.json' | wc -l
+(2) 0.25 pilot markers + resources (3) center_over_land result -> CMIP6 landfall share explained? (4) fill bcreiner draft numbers:
+by-country ERA5 (mean+spread over draws) vs ibtracs_all (main) and official (secondary); SH compare by country (AU basin).
+RESUME PROMPT: "Continue idd-climate-models: check ERA5 1.0 CLIMADA chain 2053084, 0.25 pilot 2052820, CMIP6 center_over_land 2070342;
+see .claude/memory.md end-of-day 2026-11-04 entry."
