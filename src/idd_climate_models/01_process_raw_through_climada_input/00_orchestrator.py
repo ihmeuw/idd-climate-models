@@ -53,7 +53,7 @@ ERA5_LEVEL_4_MEMORY = "12G"  # job memory and dask total for ERA5 Level 4 (10 dr
 ERA5_RESOURCES = {
     "deg1p0": {"l2": {"memory": "4G", "runtime": "30m"}, "l3": {"memory": "10G", "runtime": "30m"},
                "l4": {"memory": ERA5_LEVEL_4_MEMORY, "runtime": "1h"}},
-    "deg0p25": {"l2": {"memory": "18G", "runtime": "45m"}, "l3": {"memory": "24G", "runtime": "1h30m"},
+    "deg0p25": {"l2": {"memory": "18G", "runtime": "45m"}, "l3": {"memory": "24G", "runtime": "90m"},
                 "l4": {"memory": "16G", "runtime": "3h"}},
 }
 

@@ -783,3 +783,13 @@ see .claude/memory.md end-of-day 2026-11-04 entry."
   bcreiner 755). DECISION FOR USER: output root for 0.25 (team, e.g. tropical-storms/era5_deg0p25_run, or wait for tc_risk/ access).
   Launch when 1.0 done (user order): OUTPUT_ROOT=<root> ERA5_TIME_BINS=.../era5_ibtracs_all_agency_time_bins_1yr_deg0p25.csv
   ERA5_VARIANTS=deg0p25 DRAWS_PER_BATCH=50 sbatch run_era5_orchestrator.sbatch (dry run first).
+- 23:20 User freed scratch: now 552 GB free (shared drive). Full 0.25 as-is ~640 GB -> doesn't fit.
+  Staged ERA5 inputs (6.1 GB/yr) are read ONLY by Level 3 (thermo/calc_thermo.py, track/env_wind.py); Level 4 reads the thermo +
+  env_wnd outputs. So a chunked run (e.g. 15-year chunks via START_YEAR/END_YEAR) that clears each chunk's staged inputs after it
+  finishes peaks at ~280 GB and ends at ~190 GB (outputs ~2.5 GB/yr). Proposed to user; not launched (0.25 waits for 1.0).
+- 2026-11-05 scratch cleanup: era5_tc_risk_run/ (94 GB, constant-count run) and era5_pipeline_test/ (8.8 GB) cleared to delete
+  (nothing running uses them; only ref = default --run_root in 06_era5_seed_rate_vs_ibtracs.py). analysis/ copied+verified to
+  /mnt/team/rapidresponse/pub/tropical-storms/storm_counts/era5/seed_rate_vs_ibtracs_analysis (16 files).
+  12 stray team files climada/input/era5/ERA5/deg1p0/historical/1950-1954/{AU,EP,NA,NI,SP,WP}/ are the constant-count converted
+  test (draws 0-1, e.g. EP 17/yr) — NOT needed, and they share names with the real all-agency 1950-1954 inputs (EP 38 storms vs 85),
+  so they must be removed before copying ERA5 inputs into the team folder. Delete given to user.

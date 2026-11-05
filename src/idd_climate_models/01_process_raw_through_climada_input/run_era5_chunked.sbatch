@@ -29,7 +29,7 @@ echo "ERA5 chunked run ($ERA5_VARIANT) on $(hostname) $(date); root $RUN_ROOT; c
 
 for chunk in $CHUNKS; do
   y0=${chunk%-*}; y1=${chunk#*-}
-  echo; echo "===== chunk $y0-$y1 ($(date)); scratch free $(df -h --output=avail /mnt/share/scratch | tail -1)"
+  echo; echo "===== chunk $y0-$y1 ($(date)); scratch free $(df -h --output=avail "$RUN_ROOT" | tail -1)"
   $ORCH_PY $SCRIPT_DIR/00_orchestrator.py --data_source era5 --start_level 1 --end_level 4 --worker_python $WORKER_PY \
     --output_root "$RUN_ROOT" --era5_time_bins "$COUNTS_LONG" --era5_variants "$ERA5_VARIANT" --draws_per_batch 50 \
     --start_year $y0 --end_year $y1 --allow_existing_era5_outputs 2>&1 | grep -vE "getfattr|^\{'"
