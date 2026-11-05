@@ -813,3 +813,14 @@ see .claude/memory.md end-of-day 2026-11-04 entry."
 3. Slow delete 2081263: slow_delete_2081263.log / .slow_delete_count_2081263.
 4. bedalton message ready (user sends). Before 0.25 CLIMADA: own suffix (_era5_deg0p25) + deg0p25 rows in an ERA5 draw table.
 RESUME PROMPT: "Continue idd-climate-models: check ERA5 1.0 CLIMADA chain 2053084, ERA5 0.25 chunked run 2079775, slow delete 2081263; see .claude/memory.md 2026-11-05 entries."
+
+## 07:50 2026-11-05 Morning check + fixes
+- ERA5 1.0 CLIMADA: stages 1-2 done (02:09, 03:11). Stage 3 admin0 (wf 649350) OOM'd everywhere: a task holds all storm-draw x
+  cause rasters of a combo-year; ERA5 combo = 100 draws vs CMIP6 ~25. Stopped chain 2053084 + 299 tasks (no outputs written).
+  Fix cc4b7fc: 03 main --storm_draws A-B, launcher --draws_per_task (default 25 era5, 0 cmip6 -> CMIP6 commands unchanged).
+  Restarted chain FROM_STEP=2: Slurm 2131064, log climada_chain_2131064.log, stage 3 wf 649427 (2108 tasks), no OOM after 10 min.
+- ERA5 0.25: run 2079775 FAILED (L4 16G = dask total over 4 workers -> 3.6 GB/worker, workers killed). Fix ab1c77b L4 48G.
+  Resubmitted Slurm 2129851 (log era5_chunked_2129851.log): ~230 draws/min; 4812/52400 at 07:35.
+- TE 1950-1969 download (874307, wf 648389) DONE 04:55 status D. Verified all 260 files: counts, 0775, 730/732 steps
+  (2 per day; partitions A-D split by hour of day), every day present, same hours as 1970, sizes 0.99-1.01x 1970; staging empty.
+- Slow delete 2081263: 1.9M files deleted by 07:00, running.
