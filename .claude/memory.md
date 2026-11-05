@@ -668,3 +668,85 @@ respec stage 3 resources from v2 workflows. See .claude/memory.md.
   Chain driver climada/ibtracs/run_ibtracs_chain.sbatch (1,2,3,4a0,4a1,4b0,4b1; FROM_STEP to resume).
   Test NI 1955 all stages: Slurm 1878703 (log /mnt/share/scratch/users/mfiking/ibtracs_all_test/test_chain_1878703.log);
   chain auto-submits only if test prints ALL STAGES OK.
+- 15:22 IBTrACS all-agency test PASSED (NI 1955, all stages, ~3.5 min; outputs have data, pop 1950 file works).
+  Full chain SUBMITTED: Slurm 1879857 (log /mnt/share/scratch/users/mfiking/ibtracs_chain_1879857.log), step 0 running.
+  Watchers: bnp22e111 (ERA5 run + combine 1879486), bkl6ccizg (chain end). Resume chain: FROM_STEP=<n> IBTRACS_VARIANT=all_agencies sbatch run_ibtracs_chain.sbatch
+
+## 16:40 2026-11-04 ERA5 all-agency tc_risk run COMPLETE
+- Slurm 1876748 / jobmon 649065 status D, 52,400/52,400 draws, 102G in /mnt/share/scratch/users/mfiking/era5_tc_risk_run_ibtracs_all
+- 6 L4 tasks hit TIMEOUT but jobmon retries finished them (all markers present). No .tmp/partial leftovers.
+- env_wnd "small" count (76) was a false alarm: threshold 100M was for 5-yr files; all 76 one-year files are 87.6 MB (= 1/5 of 5-yr).
+- Combine (Slurm 1879486) running: 11,100 files (SP 1950-54 skipped, 0 storms), 2000 written, no problems so far.
+- IBTrACS chain 1879857 still on step 0 (stage 1) after ~1h20.
+- Next: when bnp22e111 fires, read combine log Done line; when bkl6ccizg fires, report chain steps.
+
+## 16:45 2026-11-04 ERA5 5-yr combine COMPLETE
+- Slurm 1879486 COMPLETED 6m15s: 11,100/11,100 written, 0 missing, 0 count mismatches, 0 .tmp; 22G at
+  /mnt/share/scratch/users/mfiking/era5_tc_risk_run_ibtracs_all/climada_5yr/input/era5 (+ level_4_task_assignments.csv, 1110 tasks)
+- Remaining: IBTrACS all-agency chain 1879857 (watcher bkl6ccizg); TE download 874307 (watcher bclj070j3).
+- Next ERA5 step: make climada/main stages read ERA5 5-yr inputs (they hardcode cmip6/v3 paths); move to team folder once tc_risk access granted.
+
+## 17:30 2026-11-04 IBTrACS chain STOPPED at stage 3; found EP/SP longitude bug in stage 1
+- Chain 1879857: stage1 D (85 min), stage2 D, stage3 status E (136/912 missing: all EP 1950-2025, NA 4, NI 8). Some OOMs (20->30->45G retries).
+- Root cause of EP gap: stage 1 drops nearly every EP storm "No valid intensity". Land polygons (GDF_PATH global_WGS84.parquet) are 0-360 lon,
+  but CLIMADA tracks for EP have negative lon (-110), so check_storm_landfall never intersects land. NA has its own -180..180 path.
+  EP kept 17/1320 (all-agency), 6/719 (official). SP storms east of 180 also mostly dropped (28 ok vs 160 skipped; west of 180: 446 vs 190).
+  SAME BUG IN OFFICIAL RUN (ibtracs_stage*: EP stage3 has 10/112 files).
+- Proposed fix: in process_single_storm for non-NA basins, storm_event lon -> lon % 360 before centroids. Rerun stages for EP/SP needs
+  new output roots (team folder is create-only) -> NEEDS USER DECISION. Test srun bm3dajhxf checking CLIMADA EP lon convention.
+
+## 20:35 2026-11-04 Longitude fix committed (66347f7); reruns launched
+- User asked: delete + rerun needed basins (all-agency), and rerun official to measure change BEFORE overwriting official files.
+- Confirmed: only EP and SP affected (official: EP 711/724 tracks negative lon, SP 128/558; WP/SI/NI 0). Fix test EP/SP 2005 OK
+  (SP 2005 6->9 storms; EP drops now genuine, e.g. Adrian weakened before land). Debug files in /mnt/share/scratch/users/mfiking/ibtracs_lonfix/
+- New cfg options: IBTRACS_OUTPUT_ROOT, IBTRACS_TASKS_CSV (filter_tasks in all launchers). Stage 3 now 30G/10m, x1.5 retries, 5 attempts.
+- Official rerun (EP+SP 1970-2025) -> scratch: Slurm 2019253 (chain log /mnt/share/scratch/users/mfiking/ibtracs_chain_2019253.log), output
+  /mnt/share/scratch/users/mfiking/ibtracs_lonfix/official_rerun. When done: run compare_official_lonfix.py there (climada_env python).
+- DELETE of old all-agency EP/SP folders was BLOCKED by permission classifier. User must run:
+  /mnt/share/scratch/users/mfiking/ibtracs_lonfix/DELETE_old_all_agency_EP_SP.sh
+  Slurm 2019255 (ibtracs_all_rerun, long.q) waits for those folders to vanish then runs full all-agency chain; log
+  /mnt/share/scratch/users/mfiking/ibtracs_chain_all_rerun_2019255.log
+- Official team files NOT touched; overwrite only after user reviews comparison.
+
+## 20:45 2026-11-04 User ran delete; all-agency rerun started; replace script ready
+- User ran DELETE script; Slurm 2019255 detected it at 20:30 and started the all-agency chain (writes in place in team folder).
+- User asked: move official rerun into official folders, then draft Slack msg on bug fix + impact (storms added, consequential?).
+- Official rerun 2019253 still on stage 1. When done: watcher b5uhe6rgg runs compare_official_lonfix.py; then run
+  /mnt/share/scratch/users/mfiking/ibtracs_lonfix/REPLACE_official_EP_SP.sh (backup -> official_pre_fix_backup, diff-checked swap of 8 stages).
+- Downstream products owned by bedalton built on old official data (NOT touched, will be stale for EP/SP):
+  ibtracs_stage4b_pafs_admin0_with_deaths_PSH, ibtracs_stage3_admin0_admin1_consolidated (paf_ibtracs_LATEST.parquet, 2026-10-25). Flag in Slack.
+
+## 21:20 2026-11-04 ERA5 through CLIMADA main pipeline: code switch done, pilot running
+- User: "can we continue running the ERA5 data while IBTrACS is running" -> ERA5 through climada/main stages 1-4B.
+- New climada/main/source_config.py: CLIMADA_SOURCE=cmip6 (default, all paths verified identical) | era5.
+  era5: inputs ERA5_CLIMADA_INPUT_ROOT (default scratch .../era5_tc_risk_run_ibtracs_all/climada_5yr/input/era5),
+  outputs stage*_v3*_era5 (+ storm_draw_admin{0,1}_count_v3_era5.parquet), draw table storm_draw_table_era5.csv
+  (NEW team file: 100 rows ERA5/deg1p0, RR samples copied row-for-row from storm_draw_table.csv), pop 1950-2100 file,
+  no baseline exclusion; task commands prefixed "env CLIMADA_SOURCE=era5". 15 scripts edited (main + prep generators).
+- Stage 1 option must match CMIP6 v3: --reestimate_central_pressure (v3 markers record climada_fit pressure, m/s wind).
+- New main/run_climada_chain.sbatch (requires CLIMADA_SOURCE; FROM_STEP resume; long.q 14d).
+- Pilot: Slurm 2026764 stage 1 ERA5 EP 2005-2009 draws 0-1 -> /mnt/share/scratch/users/mfiking/era5_climada_pilot/. NOT yet committed.
+- Next: check pilot; commit; launch CLIMADA_SOURCE=era5 sbatch run_climada_chain.sbatch.
+
+## 21:05 2026-11-04 Official IBTrACS EP/SP REPLACED with lon-fix rerun
+- Official rerun 2019253 complete (32 min). Comparison (scratch ibtracs_lonfix/compare_*.csv): stage1 storms EP 6->229, SP 348->427
+  (+302; every old storm kept); 4b storms EP 2->174, SP 318->392. People exposed summed 1970-2025 (resp): EP 0.6M->128.3M
+  (Mexico +120.8M, Nicaragua +4.2M, US +2.6M), SP 49.9M->52.2M (Samoa 0.73->1.78M, Tonga +0.41M, Am. Samoa +0.33M,
+  France/territories +0.33M, Cook Is +0.11M). Location-years in both runs: median change 0%; only decrease PNG 1990 3027->3023.
+  1 old 4b storm (1987065S11164, 0 exposure) not in new.
+- REPLACE script ran 21:01: backup 4227 files at /mnt/share/scratch/users/mfiking/ibtracs_lonfix/official_pre_fix_backup, 8 stages swapped, diff clean.
+- All-agency rerun 2019255: stages 1-3 done (stage 3 OK), on 4A admin1 at 20:58.
+- Slack draft about bug + impact given to user (bedalton products need rebuild).
+
+## 21:30 2026-11-04 Agenda: ERA5 1.0 full (tc_risk done; CLIMADA chain after pilot), then ERA5 0.25 (NOT 0.5)
+- User goal: IBTrACS complete -> Slack to bedalton (rerun PAFs); ERA5 1.0 complete -> Slack to bcreiner; then 0.25.
+- Landfall validation agent: 20/31 CONFIRMED, 7 PLAUSIBLE, 4 DOUBTFUL (Adolph, Ava, Gina, Niko: weak 30-40 kt systems
+  60-200 km off small islands; 17 m/s Holland threshold generous for marginal cases; "Mexico ~0 exposed" = Socorro/Clarion).
+- Official integrity check: all 1970-2025 complete & consistent; 28 stage-3 rows exposed>pop by <=0.4% (NA/WP small islands, pre-existing).
+- CMIP6 pipeline: no lon bug (land check on basin centroid grid 0-360). Basin-box truncation negligible (<=2% WP).
+  Open: CMIP6 v3 landfall share 70-98% vs IBTrACS 31-75% -> center_over_land job 2047751 (watcher b1e3rei9x).
+- 0.25 data complete 1950-2025. New files: storm_counts/era5/era5_ibtracs_all_agency_time_bins{,_wide}_1yr_deg0p25.csv.
+  Orchestrator --era5_variants / ERA5_VARIANTS env, ERA5_RESOURCES per variant (0.25 provisional). Commits 1df7869, 2fc4fdf.
+  0.25 one-year pilot (2005) Slurm 2052820 -> /mnt/share/scratch/users/mfiking/era5_tc_risk_pilot_deg0p25.
+- TODO before 0.25 CLIMADA: storm_draw_table_era5 has only deg1p0 rows, and _era5 roots + stage3 count parquet/4a metadata
+  are built once -> give 0.25 its own CLIMADA suffix (e.g. _era5_deg0p25).

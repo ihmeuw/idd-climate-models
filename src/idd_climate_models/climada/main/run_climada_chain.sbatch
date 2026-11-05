@@ -5,6 +5,7 @@
 # submitted one) finished with status D; otherwise the chain stops. Launchers skip work already on disk, so
 # resubmitting resumes: FROM_STEP=<n> skips the steps before n.
 # Usage: CLIMADA_SOURCE=era5 sbatch run_climada_chain.sbatch
+# STAGE1_ARGS: extra stage 1 launcher options, e.g. "--memory_gb 60" (ERA5 pilot: 18.8 GB for 2 draws)
 #SBATCH -J climada_chain
 #SBATCH -p long.q
 #SBATCH -A proj_rapidresponse
@@ -19,7 +20,7 @@ export PATH=/mnt/share/code/mfiking/miniconda3/envs/climada_env/bin:$PATH
 export CLIMADA_SOURCE=${CLIMADA_SOURCE:?set CLIMADA_SOURCE=era5 or cmip6} PYTHONUNBUFFERED=1
 cd $D
 STEPS=(
-  "01_climada_intensity_launcher.py --reestimate_central_pressure"
+  "01_climada_intensity_launcher.py --reestimate_central_pressure ${STAGE1_ARGS:-}"
   "02_relative_risk_launcher.py"
   "03_admin_level_paf_launcher.py --admin_level 0"
   "03_admin_level_paf_launcher.py --admin_level 1"
