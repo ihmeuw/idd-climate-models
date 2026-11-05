@@ -1,4 +1,6 @@
+import gdal_env  # noqa: F401  (sets GDAL_DATA/PROJ_DATA etc. before rasterio is used)
 import os
+import sys
 import argparse
 import traceback
 import warnings
@@ -14,9 +16,11 @@ import geopandas as gpd  # type: ignore
 import rasterra as rt  # type: ignore
 import rasterio  # type: ignore
 import shapely
+import shapely.affinity  # type: ignore
 import dask.array as da  # type: ignore
 
 from rasterra import RasterArray  # type: ignore
+from rasterra._array import raster_geometry_mask  # type: ignore
 from affine import Affine  # type: ignore
 from scipy.interpolate import interp1d  # type: ignore
 from rasterio.features import shapes  # type: ignore
@@ -84,18 +88,45 @@ def normalize_geom_to_0_360(geom):
         return x + 360 if x < 0 else x, y
     return shapely.ops.transform(shift_x, geom)
 
+_WEST_OF_180 = box(-360, -90, 180, 90)
+_EAST_OF_180 = box(180, -90, 540, 90)
+
+
 def normalize_longitudes(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Shift geometries with x > 180 to x - 360 to avoid wraparound issues."""
+    """Move 0-360 geometries to -180..180.
+
+    Geometries entirely east of 180 are translated by -360. Geometries that
+    straddle 180 (e.g. Russia's Chukotka ring, Antarctica) are cut at 180
+    first and only the eastern part is translated; shifting vertex-by-vertex
+    would instead turn such a ring into an invalid shape spanning 360 degrees.
+    """
     def shift_geom(geom):
-        if geom.is_empty:
+        if geom is None or geom.is_empty:
             return geom
-        def shift_coords(x, y, z=None):
-            x_new = x - 360 if x > 180 else x
-            return (x_new, y) if z is None else (x_new, y, z)
-        return shapely.ops.transform(shift_coords, geom)
+        minx, _, maxx, _ = geom.bounds
+        if maxx <= 180:
+            return geom
+        if minx >= 180:
+            return shapely.affinity.translate(geom, xoff=-360)
+        west = geom.intersection(_WEST_OF_180)
+        east = shapely.affinity.translate(geom.intersection(_EAST_OF_180), xoff=-360)
+        return _polygonize(unary_union([west, east]))
     gdf = gdf.copy()
     gdf["geometry"] = gdf["geometry"].apply(shift_geom)
     return gdf
+
+
+def to_pm180(geom):
+    """Translate a 0-360 geometry lying entirely east of 180 back to -180..180.
+
+    Used before reprojecting a piece's bbox to CEA: pyproj maps lon 180 to
+    +20,037 km but lon 181 to about -19,900 km, so a piece spanning 180..182
+    (e.g. the eastern part of Fiji after the antimeridian split) would
+    otherwise yield a globe-wide (40,075 km) population window.
+    """
+    if geom.is_empty or geom.bounds[0] < 180:
+        return geom
+    return shapely.affinity.translate(geom, xoff=-360)
 
 def normalize_dataset(ds: xr.Dataset) -> xr.Dataset:
     ds = ds.assign_coords(
@@ -110,11 +141,29 @@ def to_raster(
     lat_col: str = "lat",
     lon_col: str = "lon",
     crs: str = "EPSG:4326",
+    expected_res: float | None = None,
 ) -> rt.RasterArray:
     lat, lon = ds[lat_col].data, ds[lon_col].data
 
     dlat = (lat[1:] - lat[:-1]).mean()
     dlon = (lon[1:] - lon[:-1]).mean()
+
+    # The affine transform assumes a regular grid at the stage 1 resolution:
+    # check the step itself, not just uniformity.
+    if expected_res is not None:
+        target_lat, target_lon = expected_res, expected_res
+    else:
+        target_lat, target_lon = abs(dlat), abs(dlon)
+    if not (
+        np.allclose(np.abs(np.diff(lat)), target_lat, atol=1e-6)
+        and np.allclose(np.abs(np.diff(lon)), target_lon, atol=1e-6)
+    ):
+        raise ValueError(
+            f"to_raster requires coords uniformly spaced at "
+            f"{expected_res if expected_res is not None else 'a constant step'}; "
+            f"got lat steps {np.unique(np.round(np.diff(lat), 6))}, "
+            f"lon steps {np.unique(np.round(np.diff(lon), 6))}"
+        )
 
     # 🔑 detect latitude direction
     lat_increasing = lat[1] > lat[0]
@@ -198,6 +247,34 @@ def reproject_shapefile_to_equal_area(intersected_shapes):
     intersected_shapes = intersected_shapes.to_crs("ESRI:54034")
     intersected_shapes["geometry"] = intersected_shapes.geometry.apply(_polygonize)
     return intersected_shapes
+
+
+def piece_mask(raster, geom):
+    """Boolean mask (True = outside geom) of `raster.mask(geom, all_touched=True)`.
+
+    rasterra's mask depends only on the grid (transform, shape), the geometry and
+    all_touched, so a second raster on the same grid can reuse it via apply_mask
+    instead of rasterizing the piece again. Raises WindowError if geom misses the
+    grid, as mask() does.
+    """
+    height, width = raster._ndarray.shape
+    shape_mask, _, _ = raster_geometry_mask(
+        data_transform=raster.transform, data_width=width, data_height=height,
+        shapes=[geom], all_touched=True,
+    )
+    return shape_mask
+
+
+def apply_mask(raster, shape_mask):
+    """What RasterArray.mask does with a precomputed mask: copy, set no-data outside."""
+    if raster._no_data_value is None:
+        raise ValueError("No fill value is set.")
+    if raster._ndarray.shape != shape_mask.shape:
+        raise ValueError("mask and raster grids differ")
+    data = raster._ndarray.copy()
+    data[shape_mask] = raster.no_data_value
+    return RasterArray(data, raster.transform, raster._crs, no_data_value=raster.no_data_value)
+
 
 def clean_raster(raw_raster):
 
@@ -516,6 +593,15 @@ def split_antimeridian_geom(geom_cea):
 #             Save Functions              #
 ###########################################
 
+def _chmod(*paths):
+    """Group read/traverse; a chmod failure must not invalidate a written file."""
+    for path in paths:
+        try:
+            os.chmod(path, 0o775)
+        except Exception as e:
+            print(f"⚠️ Could not set permissions for {path}: {e}")
+
+
 def save_storm_metadata(
     meta_df: pd.DataFrame,
     source_id: str,
@@ -542,8 +628,7 @@ def save_storm_metadata(
     save_path = save_dir / file_name
 
     meta_df.to_parquet(save_path, index=False)
-    os.chmod(save_path, 0o775)
-    os.chmod(save_dir, 0o775)
+    _chmod(save_path, save_dir)
 
 
 def save_yearly_exposure(
@@ -563,9 +648,6 @@ def save_yearly_exposure(
         / basin
         / "yearly_metadata"
     )
-    save_dir.mkdir(parents=True, exist_ok=True)
-
-
     file_name = f"metadata_{year}_{basin}_{source_id}_{variant_label}_{experiment_id}.parquet"
 
     save_path = save_dir / file_name
@@ -586,14 +668,12 @@ def save_yearly_exposure(
     if not storm_files:
         print(f"⚠️ No storm exposure files found for year {year} in {storm_dir}")
         return None
-    
+    save_dir.mkdir(parents=True, exist_ok=True)  # only once there is something to write
+
     dfs = []
 
     for storm_file in storm_files:
-        try:
-            dfs.append(pd.read_parquet(storm_file))
-        except Exception as e:
-            print(f"Error reading {storm_file}: {e}")
+        dfs.append(pd.read_parquet(storm_file))  # raises: the year is then not marked complete
 
     if not dfs:
         print(f"⚠️ No valid storm dataframes for year {year}")
@@ -602,8 +682,7 @@ def save_yearly_exposure(
     yearly_df = pd.concat(dfs, ignore_index=True)
 
     yearly_df.to_parquet(save_path, index=False)
-    os.chmod(save_path, 0o775)
-    os.chmod(save_dir, 0o775)
+    _chmod(save_path, save_dir)
 
 
 ################################
@@ -718,6 +797,32 @@ def check_if_year_is_complete(
 ###########################################
 import time
 
+
+def stage1_flag_path(year: str | int, basin: str) -> Path:
+    """Sentinel stage 1 writes once a (year, basin) is finished (also when it has no storms)."""
+    return ROOT / SOURCE_ID / VARIANT_LABEL / EXPERIMENT_ID / str(year) / basin / "_task_complete.flag"
+
+
+def task_flag_path(year: str | int, basin: str, save_root: Path = SAVE_ROOT) -> Path:
+    """Sentinel this stage writes once a (year, basin) finished with no failures.
+
+    It is the only completion signal for the launcher: a year whose storms
+    produced no records (or that has no storms) writes no parquet at all.
+    Not a .parquet, so stage 4B's `**/*.parquet` inventory ignores it.
+    """
+    return save_root / SOURCE_ID / VARIANT_LABEL / EXPERIMENT_ID / str(year) / basin / "_task_complete.flag"
+
+
+def write_task_flag(year: str | int, basin: str, n_storms: int, save_root: Path = SAVE_ROOT) -> None:
+    flag = task_flag_path(year, basin, save_root)
+    flag.parent.mkdir(parents=True, exist_ok=True)
+    flag.write_text(
+        f"stage4a admin{admin_level} {year} {basin}: {n_storms} stage 1 storm(s), "
+        f"finished {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+    )
+    _chmod(flag)
+
+
 def process_ibtracs_year(
     source_id: str,
     variant_label: str,
@@ -726,7 +831,18 @@ def process_ibtracs_year(
     basin: str,
     admin_level: int,
     save_root: Path = SAVE_ROOT,
-):
+) -> tuple[list, int]:
+    """
+    Gather per-(storm x admin) metadata for one (year, basin).
+
+    Returns (failures, n_storms); failures is a list of (storm_id, reason).
+    A storm with a failed admin is not saved (it reruns on retry), and the
+    yearly parquet is only written when nothing failed. A storm with no
+    affected-population record writes nothing (no empty parquet).
+    """
+    if not stage1_flag_path(year, basin).exists():
+        print(f"❌ Stage 1 is not complete for {year} {basin} (no {stage1_flag_path(year, basin)})")
+        return [(None, "stage 1 incomplete")], 0
 
     intensity_dir = get_metric_dir(
         source_id=source_id,
@@ -746,12 +862,12 @@ def process_ibtracs_year(
         metric="exposure_hours",
     )
 
-    # CHECK IF INTENSITY DATA EXISTS
-    nc_files = list(intensity_dir.glob("*.nc")) if intensity_dir.exists() else []
+    # Stage 1 only writes intensity files for landfalling storms.
+    nc_files = sorted(intensity_dir.glob("*.nc")) if intensity_dir.exists() else []
 
     if not nc_files:
-        print(f"⚠️ No intensity .nc files found for basin {basin}, year {year}. Returning empty rasters.")
-        return
+        print(f"⚠️ No intensity .nc files for basin {basin}, year {year} (no landfalling storms) → nothing to do.")
+        return [], 0
 
     if basin == "NA":
         shapefile = load_shapefiles_normalized(admin_level=admin_level)
@@ -760,270 +876,311 @@ def process_ibtracs_year(
 
     template_raster = generate_basin_template_raster(year, basin, res=0.1)
 
-    storm_paths_in_year = [str(f) for f in nc_files]
-    print(f"Number of storms: {len(storm_paths_in_year)}")
+    print(f"Number of storms: {len(nc_files)}")
 
-    for storm_path in storm_paths_in_year:
+    failures: list[tuple] = []
+    for storm_path in nc_files:
         start_time = time.time()
         storm_records = []
-
-        storm_ds = xr.open_dataset(storm_path, decode_timedelta=False, chunks="auto")
-        storm_id = storm_ds.attrs.get("storm_id", Path(storm_path).stem)
-        # print(f"Processing storm id: {storm_id}")
-
-        # check if storm is already complete
-        if check_if_storm_is_complete(
-            source_id=source_id,
-            variant_label=variant_label,
-            experiment_id=experiment_id,
-            year=year,
-            basin=basin,
-            storm_id=storm_id,
-            save_root=save_root,
-        ):
-            print(f"Storm {storm_id} already processed → skipping")
-            continue
-
-        storm_exposure_path = exposure_dir / f"{storm_id}.nc"
-        storm_exposure = xr.open_dataset(storm_exposure_path, decode_timedelta=False, chunks="auto")
-
-        # Normalize longitudes if basin is NA
-        if basin == "NA":
-            storm_ds = normalize_dataset(storm_ds)
-            storm_exposure = normalize_dataset(storm_exposure)
-
-        #----------------------------
-        # Ensure min grid
-        #----------------------------
-        storm_ds = ensure_min_grid(storm_ds.astype("float32"))
-        storm_exposure = ensure_min_grid(storm_exposure.astype("float32"))
-
-        # ---------------------------------------------------
-        # Rasterize storm fields
-        # ---------------------------------------------------
-        intensity_raster = to_raster(
-            ds=storm_ds["intensity"].astype("float32"),  # keep lazy
-            no_data_value=np.nan,
-            lat_col="lat",
-            lon_col="lon",
-            crs="EPSG:4326"
-        ).resample_to(target=template_raster, resampling="nearest")
-
-        # print(f"intensity raster created")
-        # ---------------------------------------------------
-        # Rasterize exposure directly from the lazy DataArray
-        # ---------------------------------------------------
-        exposure_raster = to_raster(
-            ds=storm_exposure["exposure_hours"].astype("float32"),  # keep lazy
-            no_data_value=np.nan,
-            lat_col="lat",
-            lon_col="lon",
-            crs="EPSG:4326"
-        ).resample_to(target=template_raster, resampling="nearest")
-        # print("Intensity and exposure rasterized")            
-        
-        intensity_raster._ndarray = intensity_raster._ndarray
-        exposure_raster._ndarray = exposure_raster._ndarray
-        # print(f"Computed raster data")
-
-        try: 
-            intensity_raster = clean_raster(intensity_raster)
-        except ValueError:
-            print("No affected pixels found in intensity raster → skipping storm")
+        storm_id = storm_path.stem  # stage 1 names each file after its storm_id
+        raw_storm_ds = raw_storm_exposure = None
 
         try:
-            exposure_raster = clean_raster(exposure_raster).resample_to(target=intensity_raster, resampling="nearest") # ensures same grid after clean
-        except ValueError:
-            print("No affected pixels found in exposure raster → skipping storm")
-
-        # ---------------------------------------------------
-        # Subset admin shapes intersecting storm
-        # ---------------------------------------------------
-        intersected_shapes = intersect_shapefile_with_rasters(
-            shapefile,
-            intensity_raster,
-            exposure_raster,
-            buffer_degrees=0.0,
-        )
-        if intersected_shapes.empty:
-            print("No intersecting shapes for storm")
-            continue
-
-        intersected_shapes = reproject_shapefile_to_equal_area(intersected_shapes)
-
-
-        for admin_shape in intersected_shapes.itertuples(index=False):
-            admin_geom = admin_shape.geometry
-            admin_id = admin_shape.loc_id
-            print(f"Processing admin id: {admin_id}")
-
-            # Per-admin try/except so one bad polygon doesn't kill the
-            # storm (which would also skip the per-storm save below).
-            try:
-                geom_pieces_cea, geom_pieces_wgs84 = split_antimeridian_geom(admin_geom)
-                if not geom_pieces_cea:
-                    geom_pieces_cea = [admin_geom]
-                    geom_pieces_wgs84 = [gpd.GeoSeries([admin_geom], crs="ESRI:54034").to_crs("EPSG:4326").iloc[0]]
-
-                print(f"Split into {len(geom_pieces_cea)} pieces after antimeridian check")
-
-                total_1km = 0
-                affected_1km = 0
-                pop_affected = 0
-                area_km2_list = []
-                minx_list, maxx_list, miny_list, maxy_list = [], [], [], []
-
-                for piece_cea, piece_wgs84 in zip(geom_pieces_cea, geom_pieces_wgs84):
-                    if basin != "NA":
-                        piece_wgs84 = normalize_geom_to_0_360(piece_wgs84)
-                    try:
-                        admin_exposure = (
-                            exposure_raster
-                            .clip(piece_wgs84)
-                            .mask(piece_wgs84, all_touched=True)
-                        )
-                    except rasterio.errors.WindowError:
-                        # No overlap with raster → skip this piece
-                        continue
-
-                    # take the intersection of piece_wgs84 with the raster bounds
-                    minx, maxx, miny, maxy = admin_exposure.bounds
-                    buffer = 0.2
-                    minx -= buffer
-                    maxx += buffer
-                    miny -= buffer
-                    maxy += buffer
-                    raster_bounds = box(minx, miny, maxx, maxy)
-
-                    # Intersect and clip
-                    intersection = piece_wgs84.intersection(raster_bounds)
-                    intersection_gdf = gpd.GeoDataFrame(geometry=[intersection], crs="EPSG:4326")
-                    intersection_cea = intersection_gdf.to_crs("ESRI:54034").iloc[0].geometry
-                    intersection_cea_bounds = intersection_cea.bounds
-
-                    # ----------------------------
-                    # Load population
-                    # ----------------------------
-                    try:
-                        pop_piece = load_in_gridded_population(year, 1000, bounds=intersection_cea_bounds)
-                        pop_piece_masked = pop_piece.mask(piece_cea, all_touched=True)
-                    except rasterio.errors.WindowError:
-                        print(f"[INFO] Admin piece {piece_cea} does not intersect population raster → skipping piece")
-                        continue
-                    except ValueError as e:
-                        # Catch NaN window / invalid bounds
-                        print(f"[INFO] Admin piece {piece_cea} failed to load population ({e}) → skipping piece")
-                        continue
-
-                    # --- use masked population as the reference grid ---
-                    pop_arr = pop_piece_masked._ndarray.astype(np.float32, copy=False)
-
-                    # if pop arr is entirely NaN or zero, skip
-                    if not np.isfinite(pop_arr).any() or (pop_arr > 0).sum() == 0:
-                        print(f"[INFO] No valid population pixels in piece → skipping")
-                        continue
-
-                    # --- resample exposure to masked population grid ---
-                    exposure_resampled = admin_exposure.resample_to(pop_piece_masked, resampling="nearest")
-
-                    # optional but safer: enforce identical mask explicitly
-                    exposure_resampled = exposure_resampled.mask(piece_cea, all_touched=True)
-
-                    exposure_arr = exposure_resampled._ndarray.astype(np.float32, copy=False)
-
-                    # ----------------------------
-                    # Valid cells
-                    # ----------------------------
-                    pop_mask = (pop_arr > 0) & np.isfinite(pop_arr)
-                    exposure_mask = (exposure_arr > 0) & np.isfinite(exposure_arr)
-                    valid_mask = pop_mask & exposure_mask
-
-                    # check if valid population exists in the piece, if not skip
-                    if not valid_mask.any():
-                        print(f"[INFO] No valid population-exposure pixels in piece → skipping")
-                        continue
-
-                    # get bounds of the masked population piece
-                    pop_xmin, pop_xmax, pop_ymin, pop_ymax = pop_piece_masked.bounds
-                    minx_list.append(pop_xmin)
-                    maxx_list.append(pop_xmax)
-                    miny_list.append(pop_ymin)
-                    maxy_list.append(pop_ymax)
-
-                    pop_bounds = pop_piece_masked.bounds
-                    minx, maxx, miny, maxy = pop_bounds
-                    area = (maxx - minx) * (maxy - miny)
-                    area_km2 = area / 1e6
-                    area_km2_list.append(area_km2)
-
-                    total_1km += pop_arr.size
-                    affected_1km += valid_mask.sum()
-                    pop_affected += pop_arr[valid_mask].sum()
-
-                total_100m = total_1km * 100
-
-                if total_1km == 0:
-                    print(f"[WARNING] Total population pixels at 1km resolution is zero for admin {admin_id} → skipping percentage calculation")
-                    percent_affected = np.nan
-                else:
-                    percent_affected = (affected_1km / total_1km) * 100
-
-                affected_100m = affected_1km * 100
-                area_100m2 = sum(area_km2_list) * 1e6
-                end_time = time.time()
-                elapsed_time = end_time - start_time
-                elapsed_time_str = f"{elapsed_time:.2f}"
-
-                # check if storm is valid (has affected population) before saving
-                if pop_affected == 0:
-                    print(f"[INFO] No affected population for admin {admin_id} → skipping storm record")
-                    continue
-
-                if affected_1km == 0:
-                    print(f"[INFO] No affected population pixels at 1km resolution for admin {admin_id} → skipping storm record")
-                    continue
-
-                storm_records.append({
-                    "source_id": source_id,
-                    "basin": basin,
-                    "storm_id": storm_id,
-                    "year": year,
-                    "location_id": admin_id,
-                    "projection": pop_piece.crs,
-                    "resolution": "estimated 100m from 1km",
-                    "total_population_pixels_100m": total_100m,
-                    "affected_population_pixels_100m": affected_100m,
-                    "percent_affected_100m": percent_affected,
-                    "population_affected": pop_affected,
-                    "xmin": min(minx_list),
-                    "xmax": max(maxx_list),
-                    "ymin": min(miny_list),
-                    "ymax": max(maxy_list),
-                    "area_100m2": area_100m2,
-                    "processing_time_seconds": elapsed_time_str,
-                })
-            except Exception as e:
-                print(
-                    f"❌ Admin {admin_id} failed for storm {storm_id} in basin "
-                    f"{basin}, year {year}: {type(e).__name__}: {e}"
-                )
-                traceback.print_exc()
+            # Completion check on the file stem, before opening anything.
+            if check_if_storm_is_complete(
+                source_id=source_id,
+                variant_label=variant_label,
+                experiment_id=experiment_id,
+                year=year,
+                basin=basin,
+                storm_id=storm_id,
+                save_root=save_root,
+            ):
+                print(f"Storm {storm_id} already processed → skipping")
                 continue
 
-        storm_df = pd.DataFrame(storm_records)
+            raw_storm_ds = xr.open_dataset(storm_path, decode_timedelta=False, chunks="auto")
+            storm_id = raw_storm_ds.attrs.get("storm_id", storm_path.stem)
 
-        save_storm_metadata(
-            meta_df=storm_df,
-            source_id=source_id,
-            variant_label=variant_label,
-            experiment_id=experiment_id,
-            year=year,
-            basin=basin,
-            storm_id=storm_id,
-            save_root=save_root,
-        )
+            if storm_id != storm_path.stem and check_if_storm_is_complete(
+                source_id=source_id,
+                variant_label=variant_label,
+                experiment_id=experiment_id,
+                year=year,
+                basin=basin,
+                storm_id=storm_id,
+                save_root=save_root,
+            ):
+                print(f"Storm {storm_id} already processed → skipping")
+                continue
 
-    # save yearly metadata
+            storm_exposure_path = exposure_dir / f"{storm_id}.nc"
+            if not storm_exposure_path.exists():
+                # Stage 1 wrote intensity for this storm but not exposure.
+                print(f"❌ Storm {storm_id}: exposure missing in Stage 1 ({storm_exposure_path})")
+                failures.append((storm_id, "missing exposure"))
+                continue
+            raw_storm_exposure = xr.open_dataset(storm_exposure_path, decode_timedelta=False, chunks="auto")
+
+            storm_ds = raw_storm_ds
+            storm_exposure = raw_storm_exposure
+
+            # Normalize longitudes if basin is NA
+            if basin == "NA":
+                storm_ds = normalize_dataset(storm_ds)
+                storm_exposure = normalize_dataset(storm_exposure)
+
+            #----------------------------
+            # Ensure min grid
+            #----------------------------
+            storm_ds = ensure_min_grid(storm_ds.astype("float32"))
+            storm_exposure = ensure_min_grid(storm_exposure.astype("float32"))
+
+            # ---------------------------------------------------
+            # Rasterize storm fields
+            # ---------------------------------------------------
+            intensity_raster = to_raster(
+                ds=storm_ds["intensity"].astype("float32"),  # keep lazy
+                no_data_value=np.nan,
+                lat_col="lat",
+                lon_col="lon",
+                crs="EPSG:4326",
+                expected_res=template_raster.transform.a,
+            ).resample_to(target=template_raster, resampling="nearest")
+
+            exposure_raster = to_raster(
+                ds=storm_exposure["exposure_hours"].astype("float32"),  # keep lazy
+                no_data_value=np.nan,
+                lat_col="lat",
+                lon_col="lon",
+                crs="EPSG:4326",
+                expected_res=template_raster.transform.a,
+            ).resample_to(target=template_raster, resampling="nearest")
+
+            try:
+                intensity_raster = clean_raster(intensity_raster)
+            except ValueError:
+                print("No affected pixels found in intensity raster → skipping storm")
+                continue
+
+            try:
+                # IBTrACS-specific: put exposure on the cleaned intensity grid
+                exposure_raster = clean_raster(exposure_raster).resample_to(target=intensity_raster, resampling="nearest")
+            except ValueError:
+                print("No affected pixels found in exposure raster → skipping storm")
+                continue
+
+            # ---------------------------------------------------
+            # Subset admin shapes intersecting storm
+            # ---------------------------------------------------
+            intersected_shapes = intersect_shapefile_with_rasters(
+                shapefile,
+                intensity_raster,
+                exposure_raster,
+                buffer_degrees=0.0,
+            )
+            if intersected_shapes.empty:
+                print("No intersecting shapes for storm")
+                continue
+
+            intersected_shapes = reproject_shapefile_to_equal_area(intersected_shapes)
+
+            storm_failed = False
+            for admin_shape in intersected_shapes.itertuples(index=False):
+                admin_geom = admin_shape.geometry
+                admin_id = admin_shape.loc_id
+                print(f"Processing admin id: {admin_id}")
+
+                # Per-admin try/except: a failed admin is recorded and the
+                # storm is then not saved, so a retry recomputes it.
+                try:
+                    geom_pieces_cea, geom_pieces_wgs84 = split_antimeridian_geom(admin_geom)
+                    if not geom_pieces_cea:
+                        geom_pieces_cea = [admin_geom]
+                        geom_pieces_wgs84 = [gpd.GeoSeries([admin_geom], crs="ESRI:54034").to_crs("EPSG:4326").iloc[0]]
+
+                    print(f"Split into {len(geom_pieces_cea)} pieces after antimeridian check")
+
+                    total_1km = 0
+                    affected_1km = 0
+                    pop_affected = 0
+                    area_km2_list = []
+                    minx_list, maxx_list, miny_list, maxy_list = [], [], [], []
+
+                    for piece_cea, piece_wgs84 in zip(geom_pieces_cea, geom_pieces_wgs84):
+                        if basin != "NA":
+                            piece_wgs84 = normalize_geom_to_0_360(piece_wgs84)
+                        try:
+                            admin_exposure = (
+                                exposure_raster
+                                .clip(piece_wgs84)
+                                .mask(piece_wgs84, all_touched=True)
+                            )
+                        except rasterio.errors.WindowError:
+                            # No overlap with raster → skip this piece
+                            continue
+
+                        # take the intersection of piece_wgs84 with the raster bounds
+                        minx, maxx, miny, maxy = admin_exposure.bounds
+                        buffer = 0.2
+                        minx -= buffer
+                        maxx += buffer
+                        miny -= buffer
+                        maxy += buffer
+                        raster_bounds = box(minx, miny, maxx, maxy)
+
+                        # Intersect and clip (to_pm180: a piece east of 180 must not get a globe-wide window)
+                        intersection = piece_wgs84.intersection(raster_bounds)
+                        intersection_gdf = gpd.GeoDataFrame(geometry=[to_pm180(intersection)], crs="EPSG:4326")
+                        intersection_cea = intersection_gdf.to_crs("ESRI:54034").iloc[0].geometry
+                        intersection_cea_bounds = intersection_cea.bounds
+
+                        # ----------------------------
+                        # Load population
+                        # ----------------------------
+                        try:
+                            pop_piece = load_in_gridded_population(year, 1000, bounds=intersection_cea_bounds)
+                            # rasterize the piece once; the exposure below is masked on the same grid
+                            shape_mask = piece_mask(pop_piece, piece_cea)
+                            pop_piece_masked = apply_mask(pop_piece, shape_mask)
+                        except rasterio.errors.WindowError:
+                            print(f"[INFO] Admin piece {piece_cea} does not intersect population raster → skipping piece")
+                            continue
+                        except ValueError as e:
+                            # Catch NaN window / invalid bounds
+                            print(f"[INFO] Admin piece {piece_cea} failed to load population ({e}) → skipping piece")
+                            continue
+
+                        # --- use masked population as the reference grid ---
+                        pop_arr = pop_piece_masked._ndarray.astype(np.float32, copy=False)
+
+                        # if pop arr is entirely NaN or zero, skip
+                        if not np.isfinite(pop_arr).any() or (pop_arr > 0).sum() == 0:
+                            print(f"[INFO] No valid population pixels in piece → skipping")
+                            continue
+
+                        # --- resample exposure to masked population grid ---
+                        exposure_resampled = admin_exposure.resample_to(pop_piece_masked, resampling="nearest")
+
+                        # enforce the identical mask explicitly (same grid, so reuse the piece's mask)
+                        exposure_resampled = apply_mask(exposure_resampled, shape_mask)
+
+                        exposure_arr = exposure_resampled._ndarray.astype(np.float32, copy=False)
+
+                        # ----------------------------
+                        # Valid cells
+                        # ----------------------------
+                        pop_mask = (pop_arr > 0) & np.isfinite(pop_arr)
+                        exposure_mask = (exposure_arr > 0) & np.isfinite(exposure_arr)
+                        valid_mask = pop_mask & exposure_mask
+
+                        # check if valid population exists in the piece, if not skip
+                        if not valid_mask.any():
+                            print(f"[INFO] No valid population-exposure pixels in piece → skipping")
+                            continue
+
+                        # get bounds of the masked population piece
+                        pop_xmin, pop_xmax, pop_ymin, pop_ymax = pop_piece_masked.bounds
+                        minx_list.append(pop_xmin)
+                        maxx_list.append(pop_xmax)
+                        miny_list.append(pop_ymin)
+                        maxy_list.append(pop_ymax)
+
+                        pop_bounds = pop_piece_masked.bounds
+                        minx, maxx, miny, maxy = pop_bounds
+                        area = (maxx - minx) * (maxy - miny)
+                        area_km2 = area / 1e6
+                        area_km2_list.append(area_km2)
+
+                        total_1km += pop_arr.size
+                        affected_1km += valid_mask.sum()
+                        pop_affected += pop_arr[valid_mask].sum()
+
+                    total_100m = total_1km * 100
+
+                    if total_1km == 0:
+                        print(f"[WARNING] Total population pixels at 1km resolution is zero for admin {admin_id} → skipping percentage calculation")
+                        percent_affected = np.nan
+                    else:
+                        percent_affected = (affected_1km / total_1km) * 100
+
+                    affected_100m = affected_1km * 100
+                    area_100m2 = sum(area_km2_list) * 1e6
+                    end_time = time.time()
+                    elapsed_time = end_time - start_time
+                    elapsed_time_str = f"{elapsed_time:.2f}"
+
+                    # check if storm is valid (has affected population) before saving
+                    if pop_affected == 0:
+                        print(f"[INFO] No affected population for admin {admin_id} → skipping storm record")
+                        continue
+
+                    if affected_1km == 0:
+                        print(f"[INFO] No affected population pixels at 1km resolution for admin {admin_id} → skipping storm record")
+                        continue
+
+                    storm_records.append({
+                        "source_id": source_id,
+                        "basin": basin,
+                        "storm_id": storm_id,
+                        "year": year,
+                        "location_id": admin_id,
+                        "projection": pop_piece.crs,
+                        "resolution": "estimated 100m from 1km",
+                        "total_population_pixels_100m": total_100m,
+                        "affected_population_pixels_100m": affected_100m,
+                        "percent_affected_100m": percent_affected,
+                        "population_affected": pop_affected,
+                        "xmin": min(minx_list),
+                        "xmax": max(maxx_list),
+                        "ymin": min(miny_list),
+                        "ymax": max(maxy_list),
+                        "area_100m2": area_100m2,
+                        "processing_time_seconds": elapsed_time_str,
+                    })
+                except Exception as e:
+                    print(
+                        f"❌ Admin {admin_id} failed for storm {storm_id} in basin "
+                        f"{basin}, year {year}: {type(e).__name__}: {e}"
+                    )
+                    traceback.print_exc()
+                    failures.append((storm_id, f"admin {admin_id}"))
+                    storm_failed = True
+                    continue
+
+            # Save the storm only if every admin succeeded (otherwise it stays
+            # incomplete and reruns on retry) and it has at least one record.
+            if storm_failed:
+                print(f"❌ Storm {storm_id}: admin failure(s); not saving the storm.")
+            elif storm_records:
+                save_storm_metadata(
+                    meta_df=pd.DataFrame(storm_records),
+                    source_id=source_id,
+                    variant_label=variant_label,
+                    experiment_id=experiment_id,
+                    year=year,
+                    basin=basin,
+                    storm_id=storm_id,
+                    save_root=save_root,
+                )
+            else:
+                print(f"Storm {storm_id}: no affected-population records → nothing saved")
+        except Exception as e:
+            print(
+                f"❌ Storm {storm_id} failed in basin {basin}, year {year}: "
+                f"{type(e).__name__}: {e}"
+            )
+            traceback.print_exc()
+            failures.append((storm_id, f"storm {type(e).__name__}: {e}"))
+        finally:
+            for ds in (raw_storm_ds, raw_storm_exposure):
+                if ds is not None:
+                    ds.close()
+
+    if failures:
+        return failures, len(nc_files)
+
+    # save yearly metadata (nothing is written when no storm had a record)
     save_yearly_exposure(
         source_id=source_id,
         variant_label=variant_label,
@@ -1032,14 +1189,30 @@ def process_ibtracs_year(
         basin=basin,
         save_root=save_root,
     )
+    return [], len(nc_files)
 
 
-process_ibtracs_year(
-    source_id=SOURCE_ID,
-    variant_label=VARIANT_LABEL,
-    experiment_id=EXPERIMENT_ID,
-    year=args.year,
-    basin=args.basin,
-    admin_level=args.admin_level,
-    save_root=SAVE_ROOT,
-)
+def main() -> None:
+    if task_flag_path(year, basin).exists():
+        print(f"Stage 4A admin {admin_level} {year} {basin} already complete ({task_flag_path(year, basin)})")
+        return
+
+    failures, n_storms = process_ibtracs_year(
+        source_id=SOURCE_ID,
+        variant_label=VARIANT_LABEL,
+        experiment_id=EXPERIMENT_ID,
+        year=year,
+        basin=basin,
+        admin_level=admin_level,
+        save_root=SAVE_ROOT,
+    )
+    if failures:
+        # Non-zero exit so Jobmon retries; finished storms are skipped on retry.
+        print(f"❌ {year} {basin} admin {admin_level}: {len(failures)} failure(s), not marked complete: {failures}")
+        sys.exit(1)
+
+    write_task_flag(year, basin, n_storms)
+    print(f"✅ {year} {basin} admin {admin_level} complete ({n_storms} stage 1 storm(s)).")
+
+
+main()

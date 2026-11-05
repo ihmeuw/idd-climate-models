@@ -1,8 +1,10 @@
+import gdal_env  # noqa: F401  (sets GDAL_DATA/PROJ_DATA before rasterio is used)
 import os
 import argparse
 import time
 import traceback
 from pathlib import Path
+from typing import NamedTuple
 import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
 import xarray as xr  # type: ignore
@@ -14,29 +16,25 @@ from scipy.interpolate import interp1d  # type: ignore
 from affine import Affine  # type: ignore
 from rasterra import RasterArray  # type: ignore
 
-parser = argparse.ArgumentParser(description="Run CLIMADA code")
-
-# Define arguments
-parser.add_argument("--year", type=str, required=True, help="Year")
-parser.add_argument("--basin", type=str, required=True, help="Basin")
-parser.add_argument("--relative_risk", type=str, required=True, help="Relative risk type")
-
-# Parse arguments
-args = parser.parse_args()
-year = args.year
-basin = args.basin
-relative_risk = args.relative_risk
-
 # Constants
 ROOT_PATH = cfg.stage_root("stage1")
 SAVE_ROOT = cfg.stage_root("stage2")
-ERROR_DIR = cfg.stage_root("stage2_storm_errors")
-
 
 SOURCE_ID = cfg.SOURCE_ID
 VARIANT_LABEL = cfg.VARIANT_LABEL
 EXPERIMENT_ID = cfg.EXPERIMENT_ID
 SAMPLE_NAME = "mean"
+RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
+RES = 0.1  # stage 1 grid step and basin template resolution (degrees)
+
+# Fixed impact duration per storm-affected pixel (20 days), as a year-fraction
+# for the PAF formula: PAF = (RR - 1) / RR * (days / 365). Earlier versions
+# built a per-storm raster of 20.0 inside the intensity footprint, resampled
+# it to the template and divided it by 365 in float32; every pixel with RR > 0
+# has a finite intensity >= the RR table's lowest wind speed (> 0), so it saw
+# exactly float32(20) / 365. This constant is that same float32 value.
+IMPACT_DAYS_FRACTION = np.float32(20.0) / np.float32(365.0)
+
 ##########################################
 #          Helper Functions              #
 ##########################################
@@ -74,11 +72,29 @@ def to_raster(
     lat_col: str = "lat",
     lon_col: str = "lon",
     crs: str = "EPSG:4326",
+    expected_res: float | None = None,
 ) -> rt.RasterArray:
     lat, lon = ds[lat_col].data, ds[lon_col].data
 
     dlat = (lat[1:] - lat[:-1]).mean()
     dlon = (lon[1:] - lon[:-1]).mean()
+
+    # The affine transform assumes a regular grid at the stage 1 resolution,
+    # so check the step itself, not just uniformity.
+    if expected_res is not None:
+        target_lat, target_lon = expected_res, expected_res
+    else:
+        target_lat, target_lon = abs(dlat), abs(dlon)
+    if not (
+        np.allclose(np.abs(np.diff(lat)), target_lat, atol=1e-6)
+        and np.allclose(np.abs(np.diff(lon)), target_lon, atol=1e-6)
+    ):
+        raise ValueError(
+            f"to_raster requires coords uniformly spaced at "
+            f"{expected_res if expected_res is not None else 'a constant step'}; "
+            f"got lat steps {np.unique(np.round(np.diff(lat), 6))}, "
+            f"lon steps {np.unique(np.round(np.diff(lon), 6))}"
+        )
 
     # 🔑 detect latitude direction
     lat_increasing = lat[1] > lat[0]
@@ -109,102 +125,64 @@ def to_raster(
     )
 
 def knots_to_ms(knots):
-    """
-    Convert wind speed from knots to meters per second.
-    
-    Parameters:
-    -----------
-    knots : float, array-like, or xarray.DataArray
-        Wind speed in knots
-        
-    Returns:
-    --------
-    float, array-like, or xarray.DataArray
-        Wind speed in meters per second
-        
-    Notes:
-    ------
-    Conversion factor: 1 knot = 0.514444 m/s
-    """
+    """Convert wind speed from knots to meters per second (1 knot = 0.514444 m/s)."""
     return knots * 0.514444
 
-def interpolate_rr_from_windspeed(intensity_array, rr_samples_df, sample_name, min_windspeed_knots=25):
-    """
-    Interpolate relative risk values for windspeed intensity array using a specific sample.
-    
-    Parameters:
-    -----------
-    intensity_array : xarray.DataArray
-        Wind intensity values in m/s
-    rr_samples_df : pandas.DataFrame
-        DataFrame with windspeed (knots), type, and sample columns
-    sample_name : str
-        Name of the sample column to use (e.g., 'sample_001')
-    min_windspeed_knots : float
-        Minimum windspeed threshold in knots (default: 25)
-        
-    Returns:
-    --------
-    xarray.DataArray
-        Relative risk values interpolated for the intensity array
-    """
-    
-    # Convert minimum windspeed to m/s for comparison
-    min_windspeed_ms = knots_to_ms(min_windspeed_knots)
-    
-    # Get windspeed and RR values from the sample
-    windspeed_knots = rr_samples_df['windspeed'].values
-    windspeed_ms = knots_to_ms(windspeed_knots)
+
+class RRInterpolator(NamedTuple):
+    """Relative-risk interpolation context for one RR curve, built once per task."""
+    interp: object       # interp1d callable over windspeed_ms -> RR
+    min_ms: float        # lowest windspeed in the RR table (m/s)
+    max_ms: float        # highest windspeed in the RR table (m/s)
+    max_rr: float        # RR value at the highest windspeed (used as a cap)
+    sample_name: str     # column name in rr_samples_df
+
+
+def build_rr_interpolator(rr_samples_df: pd.DataFrame, sample_name: str) -> RRInterpolator:
+    windspeed_ms = knots_to_ms(rr_samples_df["windspeed"].values)
     rr_values = rr_samples_df[sample_name].values
-    
-    # Create interpolation function
-    rr_interp = interp1d(
-        windspeed_ms, 
-        rr_values, 
-        kind='linear', 
-        bounds_error=False, 
-        fill_value='extrapolate'
+
+    interp = interp1d(
+        windspeed_ms,
+        rr_values,
+        kind="linear",
+        bounds_error=False,
+        fill_value="extrapolate",
     )
-    
-    # Create copy to preserve coordinates and metadata
-    result = intensity_array.copy()
-    
-    # Get min and max windspeed values from RR data
-    min_rr_windspeed_ms = windspeed_ms.min()
-    max_rr_windspeed_ms = windspeed_ms.max()
-    max_rr_value = rr_values[np.argmax(windspeed_ms)]  # RR value at highest windspeed
-    
-    # Initialize all values to 0
-    rr_interpolated = np.zeros_like(intensity_array.values)
-    
-    # Create masks for different windspeed ranges
-    below_min_mask = intensity_array.values < min_rr_windspeed_ms
-    above_max_mask = intensity_array.values > max_rr_windspeed_ms
-    interpolation_mask = (intensity_array.values >= min_rr_windspeed_ms) & (intensity_array.values <= max_rr_windspeed_ms)
-    
-    # Set values below minimum to 0 (already initialized to 0)
-    # rr_interpolated[below_min_mask] = 0  # Already 0
-    
-    # Set values above maximum to the highest RR value
+
+    return RRInterpolator(
+        interp=interp,
+        min_ms=float(windspeed_ms.min()),
+        max_ms=float(windspeed_ms.max()),
+        max_rr=float(rr_values[np.argmax(windspeed_ms)]),
+        sample_name=sample_name,
+    )
+
+
+def rr_from_windspeed(windspeed_ms: np.ndarray, rr_ctx: RRInterpolator) -> np.ndarray:
+    """
+    Relative risk for windspeeds (m/s). Below the RR table's lowest windspeed
+    (and NaN) -> 0, above its highest -> the table's max RR, linear in
+    between. Same dtype as the input.
+    """
+    rr = np.zeros_like(windspeed_ms)
+
+    above_max_mask = windspeed_ms > rr_ctx.max_ms
+    interpolation_mask = (windspeed_ms >= rr_ctx.min_ms) & (windspeed_ms <= rr_ctx.max_ms)
+
     if np.any(above_max_mask):
-        rr_interpolated[above_max_mask] = max_rr_value
-    
-    # Interpolate values within the RR data range
+        rr[above_max_mask] = rr_ctx.max_rr
+
     if np.any(interpolation_mask):
-        rr_values_interp = rr_interp(intensity_array.values[interpolation_mask])
-        rr_interpolated[interpolation_mask] = rr_values_interp
-    
-    # Update the data array values
-    result.values = rr_interpolated
-    result.name = f"relative_risk_{sample_name}"
-    
-    return result
-    
+        rr[interpolation_mask] = rr_ctx.interp(windspeed_ms[interpolation_mask])
+
+    return rr
+
 
 def generate_basin_template_raster(
     year: int | str,
     basin: str,
-    res: float = 0.1,
+    res: float = RES,
 ):
     # read in summary extent of all storms in the basin-year
     summary_file = (
@@ -219,7 +197,7 @@ def generate_basin_template_raster(
 
     if not summary_file.exists():
         raise FileNotFoundError(f"Storm extent summary not found: {summary_file}")
-    
+
     extent_df = pd.read_csv(summary_file)
 
     # get min/max lat/lon across all storms
@@ -265,112 +243,11 @@ def generate_basin_template_raster(
 def load_relative_risk_df(relative_risk: str,root: Path = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/relative_risk_samples/")):
 
     if relative_risk == "indirect_resp_draw":
-        relative_risk_df = pd.read_csv(root / f"rd_rr_samples.csv")
-    elif relative_risk == "indirect_cvd_draw":
-        relative_risk_df = pd.read_csv(root / f"cvd_rr_samples.csv")
-    
-    return relative_risk_df
+        return pd.read_csv(root / "rd_rr_samples.csv")
+    if relative_risk == "indirect_cvd_draw":
+        return pd.read_csv(root / "cvd_rr_samples.csv")
+    raise ValueError(f"Unknown relative_risk {relative_risk!r}; expected one of {RELATIVE_RISKS}")
 
-
-def generate_days_impact_from_intensity(
-    intensity_da: xr.DataArray,
-    impact_days: float = 20.0,
-) -> xr.DataArray:
-    """
-    Create synthetic days_impact raster from intensity.
-
-    Valid intensity pixels → impact_days
-    Invalid / zero intensity → 0
-    """
-
-    data = intensity_da.values
-
-    # Define impacted pixels
-    mask = np.isfinite(data) & (data > 0)
-
-    days = np.zeros_like(data, dtype=np.float32)
-    days[mask] = impact_days
-
-    da_days = xr.DataArray(
-        days,
-        coords=intensity_da.coords,
-        dims=intensity_da.dims,
-        name="days_impact",
-        attrs=intensity_da.attrs,
-    )
-
-    da_days.attrs.update({
-        "description": "Synthetic impact duration derived from intensity mask",
-        "impact_days_assumed": impact_days,
-        "definition": "Pixels with valid windspeed assigned fixed duration",
-    })
-
-    return da_days
-
-##########################################
-#        Calculate Relative Risk         #
-##########################################
-
-def generate_relative_risk(
-    da_intensity: xr.DataArray,
-    rr_samples_df,
-    sample_name: str,
-    min_windspeed_knots: float = 25.0,
-) -> xr.DataArray:
-    """
-    Generate per-storm pixel-level relative risk from storm intensity.
-
-    Parameters
-    ----------
-    storm_intensity : xr.DataArray
-        Each DataArray has dims ('lat', 'lon') and values in m/s.
-        Represents per-pixel maximum wind speed during the storm.
-    rr_samples_df : pandas.DataFrame
-        Relative risk lookup table with 'windspeed' column in knots
-        and sample columns (e.g. 'sample_001').
-    sample_name : str
-        Column name in rr_samples_df to use.
-    min_windspeed_knots : float
-        Minimum windspeed threshold below which RR = 0.
-
-    Returns
-    -------
-    list[xr.DataArray]
-        One DataArray per storm with dims ('lat', 'lon').
-    """
-
-    try:
-        storm_name = da_intensity.attrs["storm_name"]
-    except KeyError:
-        storm_name = "none"
-    
-    # Interpolate RR from windspeed (Katrina logic)
-    da_rr = interpolate_rr_from_windspeed(
-        intensity_array=da_intensity,
-        rr_samples_df=rr_samples_df,
-        sample_name=sample_name,
-        min_windspeed_knots=min_windspeed_knots,
-    )
-
-    da_rr.attrs.update({
-        "description": (
-            "Pixel-level relative risk derived from storm maximum wind speed"
-        ),
-        "storm_name": storm_name,
-        "start_date": da_intensity.attrs.get("start_date"),
-        "end_date": da_intensity.attrs.get("end_date"),
-        "basin": da_intensity.attrs.get("basin"),
-        "category": da_intensity.attrs.get("category"),
-        "rr_sample": sample_name,
-        "min_windspeed_knots": min_windspeed_knots,
-        "definition": (
-            "Relative risk interpolated from windspeed using empirical RR curves; "
-            "intensity is maximum per-pixel wind speed during storm lifetime"
-        ),
-    })
-
-
-    return da_rr
 
 ##########################################
 #         Ibtracs NC Files Functions    #
@@ -460,7 +337,7 @@ def _is_valid_raster(path: Path) -> bool:
         _ = rt.load_raster(path)
         return True
     except Exception:
-        return False   
+        return False
 
 
 def check_if_draw_complete(
@@ -473,9 +350,10 @@ def check_if_draw_complete(
     save_root: Path = SAVE_ROOT,
 ):
     """
-    Check if the expected output rasters for a draw already exist.
+    Check if the expected output raster for one cause already exists.
 
-    Returns True if all expected rasters are present, False otherwise.
+    Returns True if it is present and loads, False otherwise (an invalid file
+    is deleted so it gets recomputed).
     """
 
     save_dir = save_root / source_id / variant_label / experiment_id / str(year) / basin / "raw_paf"
@@ -487,9 +365,11 @@ def check_if_draw_complete(
     if not save_path.exists():
         return False
 
-    if save_path.stat().st_size < 1024:
+    # No size cutoff: a basin-year with one small storm gives a valid ~790-byte
+    # TIF (e.g. EP 1974, 2005), which a 1 KB cutoff deleted on every run.
+    if save_path.stat().st_size == 0:
         save_path.unlink(missing_ok=True)
-        print(f"⚠️ Found invalid raster (size < 1KB): {save_path}. Deleting and marking draw as incomplete.")
+        print(f"⚠️ Found invalid raster (empty file): {save_path}. Deleting and marking draw as incomplete.")
         return False
 
     if not _is_valid_raster(save_path):
@@ -502,15 +382,56 @@ def check_if_draw_complete(
 #          Main Stage 2 Function         #
 ##########################################
 
+def add_storm_paf(
+    totals: list[np.ndarray],
+    storm_ds: xr.Dataset,
+    rr_ctxs: list[RRInterpolator],
+    template_raster: rt.RasterArray,
+) -> None:
+    """Add one storm's raw PAF to each cause's basin-year sum (in place).
+
+    The storm's intensity is resampled to the basin grid once and each cause's
+    RR curve is applied there. RR is computed pixel by pixel and the resample
+    is nearest-neighbour, so this equals resampling each cause's RR raster
+    (the earlier per-cause code).
+    """
+    intensity = to_raster(
+        ds=storm_ds["intensity"],
+        no_data_value=np.nan,
+        lat_col="lat",
+        lon_col="lon",
+        crs="EPSG:4326",
+        expected_res=template_raster.transform.a,
+    ).resample_to(target=template_raster, resampling="nearest")._ndarray
+
+    # Work in the window that holds the storm's footprint.
+    finite = np.isfinite(intensity)
+    if not finite.any():
+        return
+    rows = np.flatnonzero(finite.any(axis=1))
+    cols = np.flatnonzero(finite.any(axis=0))
+    r0, r1, c0, c1 = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+    windspeed = intensity[r0:r1, c0:c1]
+
+    for total, rr_ctx in zip(totals, rr_ctxs):
+        rr = rr_from_windspeed(windspeed, rr_ctx)
+        # Pixels with a positive RR contribute; NaN windspeeds have RR 0.
+        mask = rr > 0
+        if mask.any():
+            total[r0:r1, c0:c1][mask] += (rr[mask] - 1) / rr[mask] * IMPACT_DAYS_FRACTION
+
+
 def process_ibtracs(
     year: str | int,
     basin: str,
     template_raster: rt.RasterArray,
-    rr_samples_df: pd.DataFrame,
-    sample_name: str = SAMPLE_NAME,
-):
+    rr_ctxs: list[RRInterpolator],
+) -> tuple[list[np.ndarray] | None, list[str]]:
+    """Sum the raw PAF of every storm of the basin-year, once per RR curve.
 
-    # Path to the intensity draw
+    Each storm file is read once and applied to every curve. Returns
+    (sums, failed storm ids); sums is None when there are no storm files.
+    """
     intensity_dir = get_ibtracs_intensity_dir(
         source_id=SOURCE_ID,
         variant_label=VARIANT_LABEL,
@@ -519,74 +440,42 @@ def process_ibtracs(
         basin=basin,
     )
 
+    # Directory order (not sorted): the delivered outputs were summed in this
+    # order, and float32 sums of overlapping storms depend on it.
     storm_paths_in_year = (
         list(intensity_dir.glob("*.nc")) if intensity_dir.exists() else []
     )
 
     if not storm_paths_in_year:
-        print(f"⚠️ No intensity .nc files found for basin {basin}, year {year}. Returning empty rasters.")
-        return None
+        print(f"⚠️ No intensity .nc files found for basin {basin}, year {year}.")
+        return None, []
 
-    # Initialize year_paf
-    sum_raw_paf = np.zeros_like(template_raster._ndarray, dtype=np.float32)
+    sums = [np.zeros_like(template_raster._ndarray, dtype=np.float32) for _ in rr_ctxs]
+    failures: list[str] = []
 
     for storm_path in storm_paths_in_year:
-        # Per-storm try/except so one bad storm doesn't kill the year.
+        storm_id = storm_path.name  # fallback identifier if the open fails
         try:
-            storm_ds = xr.open_dataset(storm_path, chunks="auto")
-            storm_ds = ensure_min_grid(storm_ds)
+            # Read the file once, eagerly, and close it.
+            with xr.open_dataset(storm_path) as raw:
+                storm_ds = ensure_min_grid(raw.load())
             storm_id = storm_ds.attrs.get("storm_id", storm_path.name)
 
-            # normalize dataset if basin = NA and if needed
+            # normalize dataset if basin = NA
             if basin == "NA":
                 storm_ds = normalize_dataset(storm_ds)
 
-            # Compute RR and days impact
-            rr_da = generate_relative_risk(
-                da_intensity=storm_ds["intensity"],
-                rr_samples_df=rr_samples_df,
-                sample_name=sample_name,
-            )
-            rr_da = rr_da.where(rr_da > 0)
-
-            storm_rr = to_raster(
-                ds=rr_da,
-                no_data_value=np.nan,
-                lat_col="lat",
-                lon_col="lon",
-                crs="EPSG:4326"
-            ).resample_to(target=template_raster, resampling="nearest")
-            rr_values = storm_rr._ndarray
-
-            storm_days_impact = to_raster(
-                ds=generate_days_impact_from_intensity(storm_ds["intensity"], impact_days=20.0),
-                no_data_value=0,
-                lat_col="lat",
-                lon_col="lon",
-                crs="EPSG:4326"
-            ).resample_to(target=template_raster, resampling="nearest")
-            t_impact = storm_days_impact._ndarray
-
-            # Mask valid pixels
-            mask = np.isfinite(t_impact) & np.isfinite(rr_values) & (t_impact > 0) & (rr_values != 0)
-            if not mask.any():
-                storm_ds.close()
-                continue
-
-            # Compute raw PAF
-            sum_raw_paf[mask] += (rr_values[mask] - 1) / rr_values[mask] * (t_impact[mask] / 365)
-
-            storm_ds.close()
+            add_storm_paf(sums, storm_ds, rr_ctxs, template_raster)
         except Exception as e:
             print(
-                f"❌ Storm {storm_path.name} failed in basin {basin}, year {year}: "
+                f"❌ Storm {storm_id} failed in basin {basin}, year {year}: "
                 f"{type(e).__name__}: {e}"
             )
             traceback.print_exc()
-            continue
+            failures.append(str(storm_id))
 
-    print(f"Completed calculation for basin {basin}, year {year}")
-    return sum_raw_paf
+    print(f"Completed calculation for basin {basin}, year {year} ({len(storm_paths_in_year)} storms)")
+    return sums, failures
 
 def check_storm_outputs_exist(year: str | int, basin: str, root: Path = ROOT_PATH) -> bool:
     try:
@@ -598,8 +487,7 @@ def check_storm_outputs_exist(year: str | int, basin: str, root: Path = ROOT_PAT
             basin=basin,
             root=root,
         )
-        nc_files = list(intensity_dir.glob("*.nc"))
-        return len(nc_files) > 0
+        return any(intensity_dir.glob("*.nc"))
     except Exception as e:
         print(f"Error checking storm outputs for year {year}, basin {basin}: {e}")
         return False
@@ -607,7 +495,7 @@ def check_storm_outputs_exist(year: str | int, basin: str, root: Path = ROOT_PAT
 def main(
     year: str | int,
     basin: str,
-    relative_risk: str,
+    relative_risks: list[str] = RELATIVE_RISKS,
     sample_name: str = SAMPLE_NAME,
     save_root: Path = SAVE_ROOT,
 ):
@@ -616,54 +504,72 @@ def main(
         print(f"⚠️ No storm outputs found for basin {basin}, year {year}. Skipping processing.")
         return
 
-    # check if output already exists for this draw - if so, skip processing
-    if check_if_draw_complete(
-        source_id=SOURCE_ID,
-        variant_label=VARIANT_LABEL,
-        experiment_id=EXPERIMENT_ID,
-        year=year,
-        basin=basin,
-        relative_risk=relative_risk,
-        save_root=save_root,
-    ):
-        print(f"✅ Output rasters already exist. Skipping processing.")
-        return    
+    # only the causes whose raster is missing (or invalid) are computed
+    todo = [
+        rr for rr in relative_risks
+        if not check_if_draw_complete(
+            source_id=SOURCE_ID,
+            variant_label=VARIANT_LABEL,
+            experiment_id=EXPERIMENT_ID,
+            year=year,
+            basin=basin,
+            relative_risk=rr,
+            save_root=save_root,
+        )
+    ]
+    if not todo:
+        print("✅ Output rasters already exist. Skipping processing.")
+        return
+    print(f"Computing {todo} for basin {basin}, year {year}")
 
     # Generate basin-wide template raster once
-    template_raster = generate_basin_template_raster(year, basin, res=0.1)
-    # Load relative risk table
-    rr_samples_df = load_relative_risk_df(relative_risk=relative_risk)
+    template_raster = generate_basin_template_raster(year, basin, res=RES)
+    rr_ctxs = [build_rr_interpolator(load_relative_risk_df(rr), sample_name) for rr in todo]
 
-    # process ibtracs data
-    year_paf = process_ibtracs(
+    sums, failures = process_ibtracs(
         year=year,
         basin=basin,
         template_raster=template_raster,
-        rr_samples_df=rr_samples_df,
-        sample_name=sample_name,
+        rr_ctxs=rr_ctxs,
     )
 
-    # if year paf is None, skip saving and return
-    if year_paf is None:
+    if sums is None:
         print(f"⚠️ Year PAF is None for basin {basin}, year {year}. Skipping saving.")
         return
 
-    # save raster
-    save_raster(
-        raster_data=year_paf,
-        template_raster=template_raster,
-        source_id=SOURCE_ID,
-        variant_label=VARIANT_LABEL,
-        experiment_id=EXPERIMENT_ID,
-        relative_risk=relative_risk,
-        basin=basin,
-        year=int(year),
-        save_root=save_root,
-    )
+    if failures:
+        # Nothing is saved: a raster missing a storm would count as complete.
+        # Non-zero exit so Jobmon marks the task failed and retries it.
+        print(f"❌ {len(failures)} storm(s) failed in basin {basin}, year {year}; nothing saved: {failures}")
+        raise SystemExit(1)
 
-main(
-    year=year,
-    basin=basin,
-    relative_risk=relative_risk,
-    sample_name=SAMPLE_NAME,
-)
+    for relative_risk, total in zip(todo, sums):
+        save_raster(
+            raster_data=total,
+            template_raster=template_raster,
+            source_id=SOURCE_ID,
+            variant_label=VARIANT_LABEL,
+            experiment_id=EXPERIMENT_ID,
+            relative_risk=relative_risk,
+            basin=basin,
+            year=int(year),
+            save_root=save_root,
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="IBTrACS CLIMADA stage 2: raw PAF rasters of one basin-year (both causes by default)"
+    )
+    parser.add_argument("--year", type=str, required=True, help="Year")
+    parser.add_argument("--basin", type=str, required=True, help="Basin")
+    parser.add_argument("--relative_risk", action="append", choices=RELATIVE_RISKS, default=None,
+                        help="only this cause (repeatable); default both")
+    args = parser.parse_args()
+
+    main(
+        year=args.year,
+        basin=args.basin,
+        relative_risks=args.relative_risk or RELATIVE_RISKS,
+        sample_name=SAMPLE_NAME,
+    )

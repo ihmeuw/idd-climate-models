@@ -1,47 +1,53 @@
+import gdal_env  # noqa: F401  (sets GDAL_DATA/PROJ_DATA before rasterio is used)
 import os
 import argparse
 import traceback
 from pathlib import Path
 import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
-import xarray as xr  # type: ignore
 import numpy as np  # type: ignore
 import pandas as pd  # type: ignore
 import geopandas as gpd  # type: ignore
 import rasterra as rt  # type: ignore
 import rasterio  # type: ignore
 import shapely
+import shapely.affinity  # type: ignore
 
 from rasterio.features import shapes  # type: ignore
-from rra_tools.parallel import run_parallel  # type: ignore
 from shapely.geometry import box, shape, Polygon, MultiPolygon, GeometryCollection, LineString
 from shapely.ops import split, unary_union
-import pyarrow.parquet as pq  # type: ignore
-from rasterra import RasterArray  # type: ignore
 
-parser = argparse.ArgumentParser(description="Run CLIMADA code")
-
-# Define arguments
+parser = argparse.ArgumentParser(description="IBTrACS CLIMADA stage 3: per-admin PAF parquets for both causes of one year-basin")
 parser.add_argument("--year", type=str, required=True, help="Year")
 parser.add_argument("--basin", type=str, required=True, help="Basin")
-parser.add_argument("--relative_risk", type=str, required=True, help="Relative risk type")
+parser.add_argument("--admin_level", type=int, default=0, choices=[0, 1], help="Admin level (0 or 1)")
+parser.add_argument("--relative_risk", type=str, default=None,
+                    help="Only this cause (default: both causes in RELATIVE_RISKS)")
 
-# Parse arguments
 args = parser.parse_args()
 year = args.year
 basin = args.basin
-relative_risk = args.relative_risk
+admin_level = args.admin_level
+
+# Causes; one parquet per cause. Each population window is read once and used for every cause.
+RELATIVE_RISKS = [args.relative_risk] if args.relative_risk else ["indirect_resp_draw", "indirect_cvd_draw"]
 
 # Constants
 PAF_ROOT = cfg.stage_root("stage2")
-SAVE_ROOT = cfg.stage_root("stage3")
-# SAVE_ROOT = Path("/mnt/share/scratch/users/mfiking/outputs/stage3") # TEST
-
-GDF_PATH = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84_admin0.parquet")
 GRIDED_POP_PATH = Path("/mnt/team/rapidresponse/pub/population-model/results/2026_05_16/")
 POP_TOTALS_PATH = cfg.POP_TOTALS_PATH  # 1950-2100 file for all_agencies
 ANTIMERIDIAN = LineString([(180, -90), (180, 90)])
-SHP_ROOT_NORMALIZED = Path('/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84_admin0_normalized.parquet')
+
+_SHP_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile")
+if admin_level == 0:
+    SAVE_ROOT = cfg.stage_root("stage3")
+    GDF_PATH = _SHP_ROOT / "global_WGS84_admin0.parquet"
+    SHP_ROOT_NORMALIZED = _SHP_ROOT / "global_WGS84_admin0_normalized.parquet"
+else:
+    # FHS admin 1 units (280, the set with population totals); same shapes as the June admin 1 run.
+    SAVE_ROOT = cfg.stage_root("stage3_admin1")
+    GDF_PATH = _SHP_ROOT / "global_WGS84_admin1_0_360.parquet"
+    SHP_ROOT_NORMALIZED = GDF_PATH  # normalized to -180..180 at load time for NA
 
 SOURCE_ID = cfg.SOURCE_ID
 VARIANT_LABEL = cfg.VARIANT_LABEL
@@ -50,31 +56,52 @@ SAMPLE_NAME = "mean"
 ##############################
 #     Helper Functions       #
 ##############################
+def to_pm180(geom):
+    """Translate a 0-360 geometry lying entirely east of 180 back to -180..180.
+
+    Used before reprojecting a piece's bbox to CEA: pyproj maps lon 180 to
+    +20,037 km but lon 181 to about -19,900 km, so a piece spanning 180..182
+    would otherwise yield a globe-wide (40,075 km) population window.
+    """
+    if geom.is_empty or geom.bounds[0] < 180:
+        return geom
+    return shapely.affinity.translate(geom, xoff=-360)
+
+
 def normalize_geom_to_0_360(geom):
     """Shift WGS84 geometry from -180–180 to 0–360 for clipping against 0–360 raster."""
     def shift_x(x, y, z=None):
         return x + 360 if x < 0 else x, y
     return shapely.ops.transform(shift_x, geom)
 
+
+_WEST_OF_180 = box(-360, -90, 180, 90)
+_EAST_OF_180 = box(180, -90, 540, 90)
+
+
 def normalize_longitudes(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Shift geometries with x > 180 to x - 360 to avoid wraparound issues."""
+    """Move 0-360 geometries to -180..180.
+
+    Geometries entirely east of 180 are translated by -360. Geometries that
+    straddle 180 (e.g. Russia's Chukotka ring, Antarctica) are cut at 180
+    first and only the eastern part is translated; shifting vertex-by-vertex
+    would instead turn such a ring into an invalid shape spanning 360°.
+    """
     def shift_geom(geom):
-        if geom.is_empty:
+        if geom is None or geom.is_empty:
             return geom
-        def shift_coords(x, y, z=None):
-            x_new = x - 360 if x > 180 else x
-            return (x_new, y) if z is None else (x_new, y, z)
-        return shapely.ops.transform(shift_coords, geom)
+        minx, _, maxx, _ = geom.bounds
+        if maxx <= 180:
+            return geom
+        if minx >= 180:
+            return shapely.affinity.translate(geom, xoff=-360)
+        west = geom.intersection(_WEST_OF_180)
+        east = shapely.affinity.translate(geom.intersection(_EAST_OF_180), xoff=-360)
+        return _polygonize(unary_union([west, east]))
     gdf = gdf.copy()
     gdf["geometry"] = gdf["geometry"].apply(shift_geom)
     return gdf
 
-def normalize_dataset(ds: xr.Dataset) -> xr.Dataset:
-    ds = ds.assign_coords(
-        lon=(((ds.lon + 180) % 360) - 180)
-    ).sortby("lon")
-
-    return ds
 
 def subset_affected_area(
     rr_raster: rt.RasterArray,
@@ -84,18 +111,6 @@ def subset_affected_area(
     Subset a RasterArray to the minimal bounding box where RR > threshold.
 
     If no pixels exceed the threshold, the original raster is returned.
-
-    Parameters
-    ----------
-    rr_raster : RasterArray
-        Storm relative risk raster.
-    threshold : float
-        Threshold defining affected pixels.
-
-    Returns
-    -------
-    RasterArray
-        Subset raster clipped to affected area, or original raster if none affected.
     """
     data = np.asarray(rr_raster.data)
 
@@ -123,8 +138,9 @@ def subset_affected_area(
     # Clip raster to affected area
     return rr_raster.clip(gdf)
 
+
 def reproject_shapefile_to_equal_area(intersected_shapes):
-    # --- Normalize longitudes if crossing antimeridian ---
+    # Normalize longitudes (a no-op for geometries west of 180)
     maxx = intersected_shapes.geometry.bounds.maxx.max()
     if maxx > 180:
         intersected_shapes = normalize_longitudes(intersected_shapes)
@@ -138,31 +154,12 @@ def reproject_shapefile_to_equal_area(intersected_shapes):
 ##############################
 #     Load Raw PAF Raster    #
 ##############################
-def load_raw_paf_raster(
-    source_id: str,
-    variant_label: str,
-    relative_risk: str,
-    experiment_id: str,
-    year: str | int,
-    basin: str,
-    metric: str = "raw_paf",
-    paf_root: Path = PAF_ROOT,
-):
-    year = str(year)
-    root_dir = paf_root / source_id / variant_label / experiment_id  / year / basin / metric
-
-    filename = (
-        f"draw_mean_{metric}_{relative_risk}_{basin}_{source_id}_"
-        f"{experiment_id}_{variant_label}_{year}.tif"
+def raw_paf_path(relative_risk: str, metric: str = "raw_paf") -> Path:
+    return (
+        PAF_ROOT / SOURCE_ID / VARIANT_LABEL / EXPERIMENT_ID / str(year) / basin / metric
+        / f"draw_mean_{metric}_{relative_risk}_{basin}_{SOURCE_ID}_{EXPERIMENT_ID}_{VARIANT_LABEL}_{year}.tif"
     )
 
-    paf_path = root_dir / filename
-    if not paf_path.exists():
-        raise FileNotFoundError(f"PAF raster not found: {paf_path}")
-    
-    raw_paf_raster = rt.load_raster(paf_path)
-
-    return raw_paf_raster
 
 def clean_paf_raster(raw_paf_raster):
 
@@ -181,26 +178,26 @@ def clean_paf_raster(raw_paf_raster):
 ##########################################
 
 def load_shapefiles():
-    shapefile=gpd.read_parquet(GDF_PATH)
+    return gpd.read_parquet(GDF_PATH)
 
-    return shapefile
 
 def load_shapefiles_normalized(
     shapefile_root: Path = SHP_ROOT_NORMALIZED,
 ) -> gpd.GeoDataFrame:
-    """
-    Load land polygons intersecting storm bounding box (-180 to 180 longitude space).
-    """
+    """NA-basin admin shapes in -180..180 lon convention.
+    Admin 0: pre-normalized parquet with special regions merged.
+    Admin 1: FHS 0-360 parquet, normalized to -180..180 at load time."""
     gdf = gpd.read_parquet(shapefile_root)
+    if admin_level == 1:
+        gdf = normalize_longitudes(gdf)
     return gdf
 
 ##########################################
 #           Load Population              #
 ##########################################
 def load_population_dataframe():
-    pop_df = pd.read_parquet(POP_TOTALS_PATH)
+    return pd.read_parquet(POP_TOTALS_PATH)
 
-    return pop_df
 
 def get_population_total(pop_df: pd.DataFrame, year: int | str, admin_id: int):
 
@@ -225,16 +222,10 @@ def get_population_total(pop_df: pd.DataFrame, year: int | str, admin_id: int):
 
 
 def load_in_gridded_population(year: int | str, meters: int | str, bounds: tuple | None = None):
-    pop_path = GRIDED_POP_PATH
-    
+    path = GRIDED_POP_PATH / f"world_cylindrical_{meters}" / f"{year}q1.tif"
     if bounds is None:
-        pop_raster = rt.load_raster(pop_path / f"world_cylindrical_{meters}" / f"{year}q1.tif")
-        return pop_raster
-    else:
-        pop_raster = rt.load_raster(pop_path / f"world_cylindrical_{meters}" / f"{year}q1.tif", 
-                                bounds=bounds)
-    
-    return pop_raster
+        return rt.load_raster(path)
+    return rt.load_raster(path, bounds=bounds)
 
 
 ##########################################
@@ -261,24 +252,7 @@ def intersect_shapefile_with_raster(
     rr_raster,  # RasterArray
     buffer_degrees: float = 0.0,
 ) -> gpd.GeoDataFrame:
-    """
-    Find shapefile features that intersect areas with RR > 0 in a raster.
-
-    Parameters
-    ----------
-    shapefile_gdf : geopandas.GeoDataFrame
-        Input polygons
-    rr_raster : RasterArray
-        Relative risk raster (GeoTIFF-derived)
-    buffer_degrees : float, optional
-        Optional buffer applied to RR mask geometry (degrees)
-
-    Returns
-    -------
-    geopandas.GeoDataFrame
-        Subset of shapefile intersecting RR>0 areas
-    """
-
+    """Shapefile features that intersect areas with RR > 0 in a raster."""
 
     # compute raster bounds
     height, width = rr_raster._ndarray.shape
@@ -290,19 +264,16 @@ def intersect_shapefile_with_raster(
 
     shapefile_gdf["geometry"] = shapefile_gdf.geometry.apply(_polygonize)
     shapefile_gdf = shapefile_gdf.dropna(subset=["geometry"]).reset_index(drop=True)
-    # ------------------------------
-    # 1. Build RR>0 mask
-    # ------------------------------
+
+    # 1. RR>0 mask (0s were converted to NaN, so > 0 excludes all NaNs)
     rr_data = rr_raster._ndarray
-    mask = rr_data > 0 # we already converted 0s to nans, so > 0 excludes all nans
+    mask = rr_data > 0
 
     if not mask.any():
         print("⚠️ No nonzero RR pixels found")
         return shapefile_gdf.iloc[0:0].copy()
 
-    # ------------------------------
-    # 2. Convert mask → polygons
-    # ------------------------------
+    # 2. mask → polygons
     shapes_gen = shapes(
         mask.astype(np.uint8),
         transform=rr_raster.transform,
@@ -323,67 +294,44 @@ def intersect_shapefile_with_raster(
 
     rr_gdf = gpd.GeoDataFrame(geometry=[rr_geom], crs=rr_raster.crs)
 
-    # ------------------------------
     # 3. CRS alignment
-    # ------------------------------
     if shapefile_gdf.crs != rr_gdf.crs:
         shapefile_gdf = shapefile_gdf.to_crs(rr_gdf.crs)
 
-    # ------------------------------
     # 4. Spatial intersection
-    # ------------------------------
     intersected = shapefile_gdf[
         shapefile_gdf.intersects(rr_geom)
     ].copy().reset_index(drop=True)
 
-    print(
-        f"Found {len(intersected)} shapefile features intersecting RR raster"
-    )
+    print(f"Found {len(intersected)} shapefile features intersecting RR raster")
 
     return intersected
-
 
 
 ##########################################
 #            Save Functions              #
 ##########################################
-def save_batch_paf_dataframe(
-    paf_df: pd.DataFrame,
-    source_id: str,
-    variant_label: str,
-    sample_name: str,
-    relative_risk: str,
-    experiment_id: str,
-    year: str | int,
-    basin: str,
-    save_root: Path = SAVE_ROOT,
-):
-    """
-    Save batch-year population-weighted PAF dataframe.
-
-    Expected paf_df columns (minimum):
-        - location_id
-        - year
-        - total_population
-        - population_weighted_paf
-    """
-    year = str(year)
-    save_dir = (
-        save_root
-        / source_id
-        / variant_label
-        / experiment_id
-        / year
-        / basin
-        / "paf_df"
+def stage3_paf_path(relative_risk: str) -> Path:
+    """Mirrored by `_stage3_paf_path` in 03_admin_level_paf_launcher.py."""
+    return (
+        SAVE_ROOT / SOURCE_ID / VARIANT_LABEL / EXPERIMENT_ID / str(year) / basin / "paf_df"
+        / f"paf_{relative_risk}_{SAMPLE_NAME}_{basin}_{SOURCE_ID}_{EXPERIMENT_ID}_{VARIANT_LABEL}_{year}.parquet"
     )
+
+
+def _chmod(path: Path, mode: int):
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def save_batch_paf_dataframe(paf_df: pd.DataFrame, relative_risk: str):
+    """Save the year-basin population-weighted PAF dataframe of one cause."""
+    save_path = stage3_paf_path(relative_risk)
+    save_dir = save_path.parent
     save_dir.mkdir(parents=True, exist_ok=True)
 
-
-    filename = f"paf_{relative_risk}_{sample_name}_{basin}_{source_id}_{experiment_id}_{variant_label}_{year}.parquet"
-    save_path = save_dir / filename
-
-    # Optional: enforce consistent column order
     preferred_cols = [
         "storm_draw",
         "location_id",
@@ -396,69 +344,18 @@ def save_batch_paf_dataframe(
     paf_df = paf_df[existing_cols + other_cols]
 
     paf_df.to_parquet(save_path, index=False)
-    os.chmod(save_path, 0o775)
-    os.chmod(save_dir, 0o775)
+    _chmod(save_path, 0o775)
+    _chmod(save_dir, 0o775)
     print(f"Saved batch-year PAF dataframe: {save_path}")
 
 
-def check_if_year_complete(
-    storm_draw: str,
-    source_id: str,
-    variant_label: str,
-    sample_name: str,
-    relative_risk: str,
-    experiment_id: str,
-    batch_year: str,
-    year: int,
-    basin: str,
-    save_root: Path = SAVE_ROOT,
-) -> bool:
-    """Return True if the yearly PAF Parquet exists and is valid.
-    
-    Returns False if missing, empty, zero-byte, or corrupt.
-    """
-    year = str(year)
-
-    save_dir = (
-        save_root
-        / storm_draw
-        / source_id
-        / variant_label
-        / experiment_id
-        / batch_year
-        / basin
-        / year
-        / "paf_df"
-    )
-
-    start_year, end_year = batch_year.split("-")
-
-    filename = (
-        f"paf_{storm_draw}_{relative_risk}_{sample_name}_{basin}_"
-        f"{source_id}_{experiment_id}_{variant_label}_{start_year}01_{end_year}12_{year}.parquet"
-    )
-
-    save_path = save_dir / filename
-
-    # 1. File must exist
-    if not save_path.exists():
-        return False
-
-    # 2. File must not be zero bytes
-    if save_path.stat().st_size == 0:
-        return False
-
-    # 3. File must be readable
-    try:
-        pf = pq.ParquetFile(save_path)
-    except Exception:
-        return False
-
-    # 4. File must have rows
-    if pf.metadata.num_rows == 0:
-        return False
-
-    return True
+def mark_no_intersection(relative_risk: str):
+    """Record that this cause's PAF raster touches no admin shape (nothing to save)."""
+    marker = stage3_paf_path(relative_risk).with_suffix(".no_intersection")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    _chmod(marker, 0o775)
+    print(f"No intersected shapes for {relative_risk}: wrote {marker}")
 
 ##########################################
 #       Antemeridian Function            #
@@ -497,218 +394,150 @@ def split_antimeridian_geom(geom_cea):
         .tolist()
     )
 
-    # WGS84 output
-    out_wgs84 = out_ll
-
-    return out_cea, out_wgs84
-
-def check_if_raw_paf_exists(
-    source_id: str,
-    variant_label: str,
-    relative_risk: str,
-    experiment_id: str,
-    year: str | int,
-    basin: str,
-    paf_root: Path = PAF_ROOT,
-) -> bool:
-    try:
-        load_raw_paf_raster(
-            source_id=source_id,
-            variant_label=variant_label,
-            relative_risk=relative_risk,
-            experiment_id=experiment_id,
-            year=year,
-            basin=basin,
-            paf_root=paf_root,
-        )
-        return True
-    except FileNotFoundError:
-        return False
+    return out_cea, out_ll
 
 ##########################################
 #            MAIN FUNCTION               #
 ##########################################
-# import time
-def process_single_year(
-    year: str | int,
-    basin: str,
-    relative_risk: str,
-    sample_name: str = SAMPLE_NAME,
-):
+def piece_window(paf_raster, piece_wgs84):
+    """PAF of one cause clipped to an admin piece, and the CEA bounds of the population window it needs."""
+    paf_piece = paf_raster.clip(piece_wgs84).mask(piece_wgs84, all_touched=True)
+    paf_piece = subset_affected_area(paf_piece)
 
-    # load shapefile and population once per year
-    if basin == "NA":
-        shapefile = load_shapefiles_normalized()
-    else:
-        shapefile = load_shapefiles()
-    pop_df = load_population_dataframe()
-    paf_records = []
+    # take the intersection of piece_wgs84 with the raster bounds (+0.2° buffer)
+    minx, maxx, miny, maxy = paf_piece.bounds
+    buffer = 0.2
+    raster_bounds = box(minx - buffer, miny - buffer, maxx + buffer, maxy + buffer)
 
-    # check if raw PAF raster exists before proceeding
-    if not check_if_raw_paf_exists(
-        source_id=SOURCE_ID,
-        variant_label=VARIANT_LABEL,
-        relative_risk=relative_risk,
-        experiment_id=EXPERIMENT_ID,
-        year=year,
-        basin=basin,
-    ):
-        print(f"Raw PAF raster not found for year {year}, basin {basin}. Skipping.")
-        return
-    
-    # load and clean PAF raster once
-    raw_paf_raster = clean_paf_raster(
-        load_raw_paf_raster(
-            source_id=SOURCE_ID,
-            variant_label=VARIANT_LABEL,
-            relative_risk=relative_risk,
-            experiment_id=EXPERIMENT_ID,
-            year=year,
-            basin=basin,
-        )
-    )
+    intersection = piece_wgs84.intersection(raster_bounds)
+    intersection_gdf = gpd.GeoDataFrame(geometry=[to_pm180(intersection)], crs="EPSG:4326")
+    intersection_cea = intersection_gdf.to_crs("ESRI:54034").iloc[0].geometry
+    return paf_piece, intersection_cea.bounds
 
 
-    intersected_shapes = intersect_shapefile_with_raster(
-        shapefile,
-        raw_paf_raster,
-        buffer_degrees=0.0,
-    )
+def admin_paf(admin_geom, rrs, paf_rasters):
+    """Population-weighted PAF numerators and exposed population of one admin, for each cause in rrs.
 
-    if len(intersected_shapes) == 0:
-        print(f"No intersected shapes for year {year}, basin {basin}. Skipping.")
-        return
+    Each cause sums its pieces in the same order as a one-cause run; a population window is read and
+    masked once per piece and shared by every cause that needs the same window."""
+    geom_pieces_cea, geom_pieces_wgs84 = split_antimeridian_geom(admin_geom)
+    if not geom_pieces_cea:
+        geom_pieces_cea = [admin_geom]
+        geom_pieces_wgs84 = [gpd.GeoSeries([admin_geom], crs="ESRI:54034").to_crs("EPSG:4326").iloc[0]]
 
-    # Reproject once
-    intersected_shapes = reproject_shapefile_to_equal_area(intersected_shapes)
+    print(f"Split into {len(geom_pieces_cea)} pieces after antimeridian check")
 
-    print(f"Processing year {year} with {len(intersected_shapes)} intersected shapes")
+    numerator = {rr: 0.0 for rr in rrs}
+    exposed = {rr: 0.0 for rr in rrs}
 
-    for admin_shape in intersected_shapes.itertuples(index=False):
-        admin_geom = admin_shape.geometry
-        admin_id = admin_shape.loc_id
+    for piece_cea, piece_wgs84 in zip(geom_pieces_cea, geom_pieces_wgs84):
+        if basin != "NA":
+            piece_wgs84 = normalize_geom_to_0_360(piece_wgs84)
 
-        # Per-admin try/except so one bad polygon doesn't kill the year.
-        try:
-            # split if crossing antimeridian
-            geom_pieces_cea, geom_pieces_wgs84 = split_antimeridian_geom(admin_geom)
-            if not geom_pieces_cea:
-                geom_pieces_cea = [admin_geom]
-                geom_pieces_wgs84 = [gpd.GeoSeries([admin_geom], crs="ESRI:54034").to_crs("EPSG:4326").iloc[0]]
+        windows = {}  # CEA bounds -> masked population window (None: piece outside the raster)
+        for rr in rrs:
+            paf_piece, bounds = piece_window(paf_rasters[rr], piece_wgs84)
 
-            print(f"Split into {len(geom_pieces_cea)} pieces after antimeridian check")
-
-            numerator_total = 0.0
-            population_exposed_total = 0.0
-
-            for piece_cea, piece_wgs84 in zip(geom_pieces_cea, geom_pieces_wgs84):
-                # use precomputed WGS84 piece
-                if basin != "NA":
-                    piece_wgs84 = normalize_geom_to_0_360(piece_wgs84)
-
-                paf_piece = raw_paf_raster.clip(piece_wgs84).mask(piece_wgs84, all_touched=True)
-                paf_piece = subset_affected_area(paf_piece)
-
-                # take the intersection of piece_wgs84 with the raster bounds
-                minx, maxx, miny, maxy = paf_piece.bounds
-                buffer = 0.2
-                minx -= buffer
-                maxx += buffer
-                miny -= buffer
-                maxy += buffer
-                raster_bounds = box(minx, miny, maxx, maxy)
-
-                # Intersect and clip
-                intersection = piece_wgs84.intersection(raster_bounds)
-                intersection_gdf = gpd.GeoDataFrame(geometry=[intersection], crs="EPSG:4326")
-                intersection_cea = intersection_gdf.to_crs("ESRI:54034").iloc[0].geometry
-                intersection_cea_bounds = intersection_cea.bounds
-
-                # ----------------------------
-                # Load population (bounded)
-                # ----------------------------
-                pop_piece = load_in_gridded_population(year, 100, bounds=intersection_cea_bounds)
-
+            if bounds not in windows:
+                pop_piece = load_in_gridded_population(year, 100, bounds=bounds)
                 try:
-                    pop_piece_masked = pop_piece.mask(piece_cea, all_touched=True)
+                    windows[bounds] = pop_piece.mask(piece_cea, all_touched=True)
                 except rasterio.errors.WindowError:
-                    print("[INFO] Admin piece does not intersect raster → skipping piece")
-                    continue
+                    windows[bounds] = None
+                del pop_piece
+            pop_piece_masked = windows[bounds]
+            if pop_piece_masked is None:
+                print("[INFO] Admin piece does not intersect raster → skipping piece")
+                continue
 
-                # Extract arrays
-                pop_arr = pop_piece_masked._ndarray.astype(np.float32, copy=False)
+            pop_arr = pop_piece_masked._ndarray.astype(np.float32, copy=False)
 
-                # --- resample PAF to masked grid ---
-                paf_arr = (
-                    paf_piece
-                    .resample_to(pop_piece_masked, resampling="nearest")
-                    ._ndarray.astype(np.float32, copy=False)
-                )
-
-                # ----------------------------
-                # Valid cells
-                # ----------------------------
-                valid_mask = (pop_arr > 0) & np.isfinite(pop_arr) & (paf_arr > 0) & np.isfinite(paf_arr)
-
-                if valid_mask.any():
-                    numerator_total += (pop_arr[valid_mask] * paf_arr[valid_mask]).sum()
-                    population_exposed_total += pop_arr[valid_mask].sum()
-
-            # ----------------------------
-            # Population denominator
-            # ----------------------------
-            pop_sum, special_region_flag = get_population_total(
-                pop_df=pop_df,
-                year=year,
-                admin_id=admin_id,
+            # --- resample PAF to masked grid ---
+            paf_arr = (
+                paf_piece
+                .resample_to(pop_piece_masked, resampling="nearest")
+                ._ndarray.astype(np.float32, copy=False)
             )
 
-            if pop_sum == 0:
-                weighted_paf = 0.0
-                population_exposed = 0.0
-            else:
-                weighted_paf = numerator_total / pop_sum
-                population_exposed = population_exposed_total
+            valid_mask = (pop_arr > 0) & np.isfinite(pop_arr) & (paf_arr > 0) & np.isfinite(paf_arr)
 
-            paf_records.append({
-                "location_id": admin_id,
-                "year": year,
-                "total_population": float(pop_sum),
-                "population_exposed": float(population_exposed),
-                "population_weighted_paf": float(weighted_paf),
-                "relative_risk": relative_risk,
-                "special_region_flag": special_region_flag,
-            })
-        except Exception as e:
-            print(
-                f"❌ Admin {admin_id} failed in basin {basin}, year {year}: "
-                f"{type(e).__name__}: {e}"
-            )
-            traceback.print_exc()
+            if valid_mask.any():
+                numerator[rr] += (pop_arr[valid_mask] * paf_arr[valid_mask]).sum()
+                exposed[rr] += pop_arr[valid_mask].sum()
+            del pop_arr, paf_arr, valid_mask, paf_piece
+        del windows
+
+    return numerator, exposed
+
+
+def process_year():
+    # Inputs: causes without a stage 2 raster have no storms (stage 2 writes nothing for them)
+    rrs = [rr for rr in RELATIVE_RISKS if raw_paf_path(rr).exists()]
+    for rr in sorted(set(RELATIVE_RISKS) - set(rrs)):
+        print(f"Raw PAF raster not found for {rr}, year {year}, basin {basin}: {raw_paf_path(rr)}. Skipping.")
+    if not rrs:
+        return
+
+    shapefile = load_shapefiles_normalized() if basin == "NA" else load_shapefiles()
+    pop_df = load_population_dataframe()
+
+    # Per cause: cleaned PAF raster and the admin shapes it touches
+    paf_rasters, admins_by_rr = {}, {}
+    for rr in rrs:
+        paf_rasters[rr] = clean_paf_raster(rt.load_raster(raw_paf_path(rr)))
+        hit = intersect_shapefile_with_raster(shapefile, paf_rasters[rr], buffer_degrees=0.0)
+        if len(hit) == 0:
+            mark_no_intersection(rr)
             continue
+        hit = reproject_shapefile_to_equal_area(hit)
+        admins_by_rr[rr] = list(hit.itertuples(index=False))
+    if not admins_by_rr:
+        return
 
-    final_paf_df = (
-        pd.DataFrame.from_records(paf_records)
-        .sort_values(["location_id", "year"])
-        .reset_index(drop=True)
-    )
+    # Admins in first-seen order; each admin's causes processed together
+    admins = {}
+    for rr, rows in admins_by_rr.items():
+        for row in rows:
+            admins.setdefault(row.loc_id, (row.geometry, []))[1].append(rr)
+    print(f"Processing year {year}, basin {basin}, admin {admin_level}: {len(admins)} admins, causes {list(admins_by_rr)}")
 
-    save_batch_paf_dataframe(
-        paf_df=final_paf_df,
-        source_id=SOURCE_ID,
-        variant_label=VARIANT_LABEL,
-        sample_name=sample_name,
-        relative_risk=relative_risk,
-        experiment_id=EXPERIMENT_ID,
-        year=year,
-        basin=basin,
-        save_root=SAVE_ROOT,
-    )
+    records = {rr: [] for rr in admins_by_rr}
+    failed = []
+    for admin_id, (admin_geom, admin_rrs) in admins.items():
+        try:
+            numerator, exposed = admin_paf(admin_geom, admin_rrs, paf_rasters)
+            pop_sum, special_region_flag = get_population_total(pop_df=pop_df, year=year, admin_id=admin_id)
+            for rr in admin_rrs:
+                if pop_sum == 0:
+                    weighted_paf, population_exposed = 0.0, 0.0
+                else:
+                    weighted_paf, population_exposed = numerator[rr] / pop_sum, exposed[rr]
+                records[rr].append({
+                    "location_id": admin_id,
+                    "year": year,
+                    "total_population": float(pop_sum),
+                    "population_exposed": float(population_exposed),
+                    "population_weighted_paf": float(weighted_paf),
+                    "relative_risk": rr,
+                    "special_region_flag": special_region_flag,
+                })
+        except Exception as e:
+            print(f"❌ Admin {admin_id} failed in basin {basin}, year {year}: {type(e).__name__}: {e}")
+            traceback.print_exc()
+            failed.append(admin_id)
+
+    # A missing admin would read as "no exposure" downstream: save nothing and fail so jobmon retries
+    if failed:
+        print(f"❌ {len(failed)} admin(s) failed ({failed}); nothing saved for year {year}, basin {basin}")
+        raise SystemExit(1)
+
+    for rr, recs in records.items():
+        final_paf_df = (
+            pd.DataFrame.from_records(recs)
+            .sort_values(["location_id", "year"])
+            .reset_index(drop=True)
+        )
+        save_batch_paf_dataframe(final_paf_df, rr)
 
 
-
-process_single_year(
-    year=year,
-    basin=basin,
-    relative_risk=relative_risk,
-)
+process_year()

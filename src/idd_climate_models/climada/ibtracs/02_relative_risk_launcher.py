@@ -1,3 +1,4 @@
+import argparse
 import getpass
 import uuid
 from pathlib import Path
@@ -6,15 +7,27 @@ import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
 import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 
+parser = argparse.ArgumentParser(description="Launch IBTrACS CLIMADA stage 2 (one task per basin-year)")
+parser.add_argument("--memory_gb", type=int, default=3, help="memory per task (x1.5 on retry)")
+parser.add_argument("--runtime_min", type=int, default=10, help="runtime per task (x1.5 on retry)")
+parser.add_argument("--max_concurrent", type=int, default=300, help="max tasks running at once")
+parser.add_argument("--dry_run", action="store_true",
+                    help="build the task list and print it; do not create, bind or submit a workflow")
+args = parser.parse_args()
 
 YEARS = cfg.YEARS  # official 1970-2025, all_agencies 1950-2025
 BASINS = cfg.BASINS
 RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
 
+STAGE1_ROOT = cfg.stage_root("stage1")
 SAVE_ROOT = cfg.stage_root("stage2")
 SOURCE_ID = cfg.SOURCE_ID
 VARIANT_LABEL = cfg.VARIANT_LABEL
 EXPERIMENT_ID = cfg.EXPERIMENT_ID
+
+
+def _stage1_dir(year: int, basin: str) -> Path:
+    return STAGE1_ROOT / SOURCE_ID / VARIANT_LABEL / EXPERIMENT_ID / str(year) / basin
 
 
 def _stage2_paf_path(year: int, basin: str, relative_risk: str) -> Path:
@@ -30,40 +43,92 @@ def _stage2_paf_path(year: int, basin: str, relative_risk: str) -> Path:
     return save_dir / filename
 
 
+def _tif_is_valid(path: Path) -> bool:
+    """Exists and is a readable GeoTIFF. Only files under 1 KB are opened:
+    a basin-year with one small storm gives a valid ~790-byte TIF, which a
+    plain size cutoff would resubmit (and the worker delete) on every run."""
+    if not path.exists():
+        return False
+    size = path.stat().st_size
+    if size >= 1024:
+        return True
+    if size == 0:
+        return False
+    try:
+        import rasterio  # type: ignore
+        with rasterio.open(path) as src:
+            src.read(1)
+        return True
+    except Exception:
+        return False
+
+
 def task_is_complete(row) -> bool:
-    """A stage-2 ibtracs task is complete iff its draw-mean PAF TIF exists
-    and is at least 1 KB (mirrors `check_if_draw_complete` in the main
-    script, minus the rasterra load which is too slow for a per-task
-    launcher check)."""
-    path = _stage2_paf_path(int(row.year), row.basin, row.relative_risk)
-    return path.exists() and path.stat().st_size >= 1024
+    """A stage-2 ibtracs basin-year is complete iff the draw-mean PAF TIF of
+    every cause exists and is valid (mirrors `check_if_draw_complete` in the
+    main script, which also loads files of 1 KB and over)."""
+    return all(
+        _tif_is_valid(_stage2_paf_path(int(row.year), row.basin, relative_risk))
+        for relative_risk in RELATIVE_RISKS
+    )
 
 
-year_basin_rr_combinations = pd.DataFrame(
-    [(year, basin, rr) for year in YEARS for basin in BASINS for rr in RELATIVE_RISKS],
-    columns=['year', 'basin', 'relative_risk'],
+# One task per (year, basin): it reads each storm once and writes both causes.
+year_basin = pd.DataFrame(
+    [(year, basin) for year in YEARS for basin in BASINS],
+    columns=['year', 'basin'],
 )
-year_basin_rr_combinations = cfg.filter_tasks(year_basin_rr_combinations)
-
-# Flat 5-min / 5G defaults — historical basins are small enough that the
-# scaled runtime/memory rarely fires (resource_scales below).
-year_basin_rr_combinations['runtime'] = '1m'
-year_basin_rr_combinations['memory'] = '1G'
+year_basin = cfg.filter_tasks(year_basin)
 
 
 ############################################################################
 # Completion derivation (filesystem-based, not Jobmon-based).
 #
-# A stage-2 ibtracs task writes one draw-mean raw_paf TIF per
-# (year, basin, relative_risk). Tasks whose TIF is missing or < 1KB get
-# submitted; otherwise we skip them.
+# A task writes one draw-mean raw_paf TIF per cause. Basin-years with a
+# missing or < 1KB TIF get submitted; otherwise we skip them.
 ############################################################################
-completed_mask = year_basin_rr_combinations.apply(task_is_complete, axis=1)
-remaining_meta = year_basin_rr_combinations[~completed_mask].copy()
+completed_mask = year_basin.apply(task_is_complete, axis=1)
+remaining_meta = year_basin[~completed_mask].copy()
 print(
-    f"Completion scan: {completed_mask.sum()} / {len(year_basin_rr_combinations)} "
-    f"tasks already done on disk; {len(remaining_meta)} tasks to submit."
+    f"Completion scan: {completed_mask.sum()} / {len(year_basin)} "
+    f"basin-years already done on disk; {len(remaining_meta)} not done."
 )
+
+# Stage 1 writes one netCDF per storm, so a basin-year read before stage 1
+# finished it would be saved without its later storms and never recomputed.
+# Refuse to submit until stage 1 has its completion flag for every one.
+no_flag = [
+    (int(r.year), r.basin) for r in remaining_meta.itertuples(index=False)
+    if not (_stage1_dir(int(r.year), r.basin) / "_task_complete.flag").exists()
+]
+if no_flag:
+    print(
+        f"❌ Stage 1 is incomplete: {len(no_flag)} of {len(remaining_meta)} basin-years to submit "
+        f"have no _task_complete.flag under {STAGE1_ROOT}, e.g. {no_flag[:5]}.\n"
+        f"   Finish stage 1 first."
+    )
+    raise SystemExit(1)
+
+# Basin-years with no storm files (stage 1 finished, nothing to rasterize)
+# write no raster, so they would be resubmitted on every launch; skip them.
+has_storms = remaining_meta.apply(
+    lambda r: any((_stage1_dir(int(r.year), r.basin) / "intensity").glob("*.nc")), axis=1
+).astype(bool)
+print(f"Skipping {(~has_storms).sum()} basin-years whose stage 1 has no storm files.")
+remaining_meta = remaining_meta[has_storms]
+print(f"{len(remaining_meta)} tasks to submit.")
+
+if args.dry_run:
+    print(f"DRY RUN: not creating, binding or submitting a workflow "
+          f"({args.runtime_min} min, {args.memory_gb}G, at most {args.max_concurrent} at once). "
+          f"Basin-years that would run:")
+    if len(remaining_meta):
+        print(remaining_meta.groupby(["basin"])["year"].apply(lambda s: sorted(s.tolist())).to_string())
+    raise SystemExit(0)
+
+if remaining_meta.empty:
+    print("ℹ️ No tasks to submit (all complete on disk).")
+    raise SystemExit(0)
 
 
 project = "proj_rapidresponse"
@@ -76,7 +141,7 @@ tool = Tool(name="CLIMADA_stage2_ibtracs")
 
 workflow = tool.create_workflow(
     name=f"CLIMADA_stage2_ibtracs_{wf_uuid}",
-    # max_concurrently_running = 100,
+    max_concurrently_running=args.max_concurrent,
 )
 
 workflow.set_default_compute_resources_from_dict(
@@ -91,63 +156,54 @@ workflow.set_default_compute_resources_from_dict(
     }
 )
 
-
-unique_configs = remaining_meta[['runtime', 'memory']].drop_duplicates()
-
-task_templates = {}
-for _, config in unique_configs.iterrows():
-    config_key = f"{config['runtime']}_{config['memory']}"
-    task_templates[config_key] = tool.get_task_template(
-        template_name=f"CLIMADA_stage2_ibtracs_{config_key}",
-        default_cluster_name="slurm",
-        default_compute_resources={
-            "queue": "all.q",
-            "cores": 1,
-            "memory": config['memory'],
-            "runtime": f"{int(config['runtime'].replace('m', ''))}m",
-            "project": project,
-        },
-        command_template=(
-            f"{cfg.task_command(MAIN_SCRIPT)} "
-            "--year {year} "
-            "--basin {basin} "
-            "--relative_risk {relative_risk}"
-        ),
-        node_args=["year", "basin", "relative_risk"],
-        task_args=[],
-        op_args=[],
-    )
+RUNTIME = f"{args.runtime_min}m"
+MEMORY = f"{args.memory_gb}G"
+task_template = tool.get_task_template(
+    template_name=f"CLIMADA_stage2_ibtracs_yb_{RUNTIME}_{MEMORY}",
+    default_cluster_name="slurm",
+    default_compute_resources={
+        "queue": "all.q",
+        "cores": 1,
+        "memory": MEMORY,
+        "runtime": RUNTIME,
+        "project": project,
+    },
+    default_resource_scales={
+        "memory": 1.5,
+        "runtime": 1.5,
+    },
+    max_attempts=5,
+    command_template=(
+        f"{cfg.task_command(MAIN_SCRIPT)} "
+        "--year {year} "
+        "--basin {basin}"
+    ),
+    node_args=["year", "basin"],
+    task_args=[],
+    op_args=[],
+)
 
 
 tasks = []
 for row in remaining_meta.itertuples():
-    config_key = f"{row.runtime}_{row.memory}"
-    template = task_templates[config_key]
-    task = template.create_task(
+    task = task_template.create_task(
         name=(
             f"CLIMADA_stage2_ibtracs_"
             f"yr{row.year}_"
             f"{row.basin}_"
-            f"{row.relative_risk}_"
-            f"rt{row.runtime}_"
-            f"mem{row.memory}"
+            f"rt{RUNTIME}_"
+            f"mem{MEMORY}"
         ),
         year=row.year,
         basin=row.basin,
-        relative_risk=row.relative_risk,
     )
     tasks.append(task)
 
 
-print(f"Number of tasks: {len(tasks)}")
-print(f"Number of task templates created: {len(task_templates)}")
+print(f"Number of tasks: {len(tasks)} ({RUNTIME}, {MEMORY}, at most {args.max_concurrent} at once)")
 
-
-if tasks:
-    workflow.add_tasks(tasks)
-    print("✅ Tasks successfully added to workflow.")
-else:
-    print("ℹ️ No tasks to submit (all complete on disk).")
+workflow.add_tasks(tasks)
+print("✅ Tasks successfully added to workflow.")
 
 try:
     workflow.bind()

@@ -281,11 +281,16 @@ def generate_speed_single_storm(
 def compute_exposure_single_storm(
     storm_da: xr.DataArray,
     basin: str,
+    storm_land: "StormLand",
     wind_threshold: float = 17.0,
 ) -> xr.DataArray | None:
     """
-    Compute per-storm, per-year exposure hours at pixel level for a single storm.
+    Compute per-storm exposure hours at pixel level for a single storm.
     Returns None if exposure is empty or fails land filter.
+
+    A storm that stays within one calendar year gives a 2-D (lat, lon) array as before. A storm that
+    crosses 31 December is summed over its whole lifetime (aggregation "storm lifetime"): all its hours
+    belong to the task's year, the storm's genesis (SID) year, as do its intensity and relative risk.
     """
 
     if "time" not in storm_da.coords or "time_step" not in storm_da.coords:
@@ -331,22 +336,33 @@ def compute_exposure_single_storm(
     if yearly_exposure.sizes.get("time", 0) == 1:
         yearly_exposure = yearly_exposure.isel(time=0, drop=True)
 
+    # Storms that cross 31 December still have one slice per calendar year. The land clip below and the
+    # later stages work on 2-D rasters (rasterra read a (year, lat, lon) array as a 2-row raster, the clip
+    # failed and these landfalling storms were dropped), so sum them over the storm lifetime.
+    if "time" in yearly_exposure.dims:
+        calendar_years = ",".join(str(pd.Timestamp(t).year) for t in yearly_exposure["time"].values)
+        yearly_exposure = yearly_exposure.sum(dim="time", keep_attrs=True).astype("float32")
+        yearly_exposure.attrs.update({
+            "aggregation": "storm lifetime",
+            "calendar_years_summed": calendar_years,
+            "description": (
+                f"Per-storm exposure hours per pixel where wind speed > {wind_threshold} m/s, "
+                f"summed over the storm lifetime (calendar years {calendar_years})"
+            ),
+        })
+
     # NA basin normalization
     if basin == "NA":
         yearly_exposure = yearly_exposure.assign_coords(lon=((yearly_exposure.lon + 180) % 360) - 180).sortby("lon")
 
-    # load land polygons
-    land_gdf = (
-        load_land_polygons_for_storm_normalized(yearly_exposure, SHP_ROOT_NORMALIZED, buffer=5.0)
-        if basin == "NA"
-        else load_land_polygons_for_storm(yearly_exposure, GDF_PATH, buffer=5.0)
-    )
-    yearly_exposure = clip_raster_to_land(yearly_exposure, land_gdf)
+    # land polygons (same union as the intensity clip when the grids match)
+    land_geom = storm_land.geom_for(yearly_exposure)
+    yearly_exposure = clip_raster_to_land(yearly_exposure, land_geom)
 
     if yearly_exposure.isnull().all():
         return None
 
-    del land_gdf, exposure
+    del exposure
 
     return yearly_exposure
 
@@ -359,6 +375,7 @@ def generate_intensity_single_storm(
     centroids: Centroids,
     tc_tracks: TCTracks,
     basin: str,
+    storm_land: "StormLand",
     wind_threshold: float = 17.0,
 ) -> xr.DataArray | None:
     """
@@ -409,15 +426,11 @@ def generate_intensity_single_storm(
     if basin == "NA":
         da = da.assign_coords(lon=((da.lon + 180) % 360) - 180).sortby("lon")
 
-    # load land polygons
-    land_gdf = (
-        load_land_polygons_for_storm_normalized(da, SHP_ROOT_NORMALIZED, buffer=5.0)
-        if basin == "NA"
-        else load_land_polygons_for_storm(da, GDF_PATH, buffer=5.0)
-    )
+    # land polygons for this storm's grid (unioned once, shared with the exposure clip)
+    land_geom = storm_land.geom_for(da)
 
     # landfall check
-    if not check_storm_landfall(da, land_gdf, wind_threshold):
+    if not check_storm_landfall(da, land_geom, wind_threshold):
         return None
 
     da.attrs.update({
@@ -433,7 +446,7 @@ def generate_intensity_single_storm(
     })
 
     # clip to land
-    da = clip_raster_to_land(da, land_gdf)
+    da = clip_raster_to_land(da, land_geom)
     if da.isnull().all():
         return None
 
@@ -445,27 +458,52 @@ def generate_intensity_single_storm(
 #     Check Landfall Functions          #
 #########################################
 
-def load_land_polygons_for_storm(
+# Land polygons are read once per task (the 0-360 global parquet is ~300 MB, the NA admin0 shapefile ~500 MB);
+# each storm then takes its bbox subset through the spatial index. Before, both files were re-read and fully
+# scanned up to twice per storm.
+_GLOBAL_LAND_GDF: dict[str, gpd.GeoDataFrame] = {}
+
+
+def load_global_land_gdf(basin: str) -> gpd.GeoDataFrame:
+    """
+    Basin-appropriate land polygons, loaded once per process with the spatial index built.
+
+    - NA: admin0 shapefile in -180..180 (SHP_ROOT_NORMALIZED)
+    - other basins: global WGS84 parquet in 0-360 (GDF_PATH)
+    """
+    key = "NA" if basin == "NA" else "0_360"
+    if key not in _GLOBAL_LAND_GDF:
+        if basin == "NA":
+            gdf = gpd.read_file(SHP_ROOT_NORMALIZED / "lbd_standard_admin_0.shp")
+        else:
+            gdf = gpd.read_parquet(GDF_PATH)
+        _ = gdf.sindex  # build the spatial index now
+        _GLOBAL_LAND_GDF[key] = gdf
+    return _GLOBAL_LAND_GDF[key]
+
+
+def subset_land_for_storm(
     storm_da,
-    shapefile_gdf_path: str,
-    buffer: float = 2.0,
+    basin: str,
+    buffer: float = 5.0,
 ) -> gpd.GeoDataFrame:
     """
-    Load land polygons intersecting storm bounding box (0–360 longitude space).
+    Land polygons intersecting the storm grid's bounding box (+ buffer), each clipped to that box.
+
+    Same selection as the previous per-storm loaders (gdf[gdf.intersects(bbox)]): the spatial index query
+    with predicate="intersects" applies the exact predicate, and the indices are sorted so rows keep the
+    file's order. NA works in -180..180 with a plain box; other basins in 0-360, with a box that crosses
+    0/360 split in two.
     """
+    gdf = load_global_land_gdf(basin)
 
     min_lon = float(storm_da["lon"].min()) - buffer
     max_lon = float(storm_da["lon"].max()) + buffer
     min_lat = float(storm_da["lat"].min()) - buffer
     max_lat = float(storm_da["lat"].max()) + buffer
 
-    gdf = gpd.read_parquet(shapefile_gdf_path)
-
-    # --------------------------------------------------
-    # Handle longitude wraparound (0–360 domain)
-    # --------------------------------------------------
-    if min_lon < 0 or max_lon > 360:
-        # wrapped bbox → split into two
+    if basin != "NA" and (min_lon < 0 or max_lon > 360):
+        # wrapped bbox → split into two (0–360 domain)
         boxes = []
 
         if min_lon < 0:
@@ -481,43 +519,39 @@ def load_land_polygons_for_storm(
     else:
         bbox_geom = box(min_lon, min_lat, max_lon, max_lat)
 
-    gdf_subset = gdf[gdf.intersects(bbox_geom)].copy()
+    idx = np.sort(gdf.sindex.query(bbox_geom, predicate="intersects"))
+    gdf_subset = gdf.iloc[idx].copy()
     gdf_subset["geometry"] = gdf_subset.geometry.intersection(bbox_geom)
 
     return gdf_subset
 
-def load_land_polygons_for_storm_normalized(
-    storm_da,
-    shapefile_root: Path,
-    buffer: float = 2.0,
-) -> gpd.GeoDataFrame:
+
+class StormLand:
     """
-    Load land polygons intersecting storm bounding box (-180 to 180 longitude space).
+    Unioned land geometry for one storm, computed once per grid bounding box and reused by the landfall
+    check and the intensity and exposure clips (their grids share the storm's centroids, so normally one
+    union serves all three; a different bbox gets its own subset, as before).
     """
-    admin_level = 0
-    simplified_suffix = ''
-    # --- Bounding box ---
-    min_lon = float(storm_da["lon"].min()) - buffer
-    max_lon = float(storm_da["lon"].max()) + buffer
-    min_lat = float(storm_da["lat"].min()) - buffer
-    max_lat = float(storm_da["lat"].max()) + buffer
 
-    # --- Load shapefile ---
-    shp_path = shapefile_root / f"lbd_standard_admin_{admin_level}{simplified_suffix}.shp"
-    gdf = gpd.read_file(shp_path)
+    def __init__(self, basin: str, buffer: float = 5.0):
+        self.basin = basin
+        self.buffer = buffer
+        self._geoms: dict[tuple, object] = {}
 
-    # --- Simple bbox (no wraparound needed in -180 to 180) ---
-    bbox_geom = box(min_lon, min_lat, max_lon, max_lat)
+    def geom_for(self, da: xr.DataArray):
+        key = (
+            float(da["lon"].min()), float(da["lon"].max()),
+            float(da["lat"].min()), float(da["lat"].max()),
+        )
+        if key not in self._geoms:
+            land_gdf = subset_land_for_storm(da, self.basin, buffer=self.buffer)
+            self._geoms[key] = land_gdf.geometry.union_all()  # Polygon / MultiPolygon (empty if no land)
+        return self._geoms[key]
 
-    # --- Spatial filter ---
-    gdf_subset = gdf[gdf.intersects(bbox_geom)].copy()
-    gdf_subset["geometry"] = gdf_subset.geometry.intersection(bbox_geom)
-
-    return gdf_subset
 
 def check_storm_landfall(
     storm_da: xr.DataArray,
-    land_gdf: "gpd.GeoDataFrame",
+    land_geom,
     wind_threshold: float = 17.0,
 ) -> bool:
     """
@@ -525,6 +559,8 @@ def check_storm_landfall(
 
     Returns True only if storm has winds > wind_threshold
     AND those winds intersect land.
+
+    `land_geom` is the storm's unioned land geometry (StormLand.geom_for).
 
     Uses RasterArray.clip().mask() to handle small islands robustly.
     """
@@ -553,7 +589,7 @@ def check_storm_landfall(
     raster_bbox = box(xmin, ymin, xmax, ymax)
 
     # --- 3. Clip and mask to land ---
-    geom = land_gdf.geometry.union_all()  # Polygon or MultiPolygon
+    geom = land_geom  # Polygon or MultiPolygon
 
     # --- KEY FIX ---
     if not raster_bbox.intersects(geom):
@@ -596,6 +632,18 @@ def to_raster(
 
     dlat = (lat[1:] - lat[:-1]).mean()
     dlon = (lon[1:] - lon[:-1]).mean()
+
+    # The affine transform assumes a regular grid; a gap in the coords would
+    # otherwise be silently averaged into a stretched resolution.
+    if not (
+        np.allclose(np.diff(lat), dlat, atol=1e-6)
+        and np.allclose(np.diff(lon), dlon, atol=1e-6)
+    ):
+        raise ValueError(
+            f"to_raster requires uniformly spaced coords; got lat steps "
+            f"{np.unique(np.round(np.diff(lat), 6))}, lon steps "
+            f"{np.unique(np.round(np.diff(lon), 6))}"
+        )
 
     # 🔑 detect latitude direction
     lat_increasing = lat[1] > lat[0]
@@ -676,8 +724,9 @@ def subset_affected_area(
 
 def clip_raster_to_land(
     da: xr.DataArray,
-    land_gdf: "gpd.GeoDataFrame",
+    land_geom,
 ) -> xr.DataArray:
+    """`land_geom` is the storm's unioned land geometry (StormLand.geom_for)."""
 
     # --- 0️⃣ Ensure minimum grid (only if degenerate) ---
     if da.sizes.get("lat", 0) < 2 or da.sizes.get("lon", 0) < 2:
@@ -685,8 +734,8 @@ def clip_raster_to_land(
         # ensure padding is NaN, not 0
         da = da.where(da != 0, np.nan)
 
-    # 1️⃣ Union land polygons
-    geom = land_gdf.geometry.union_all()
+    # 1️⃣ Land geometry (already unioned)
+    geom = land_geom
 
     # 2️⃣ Convert to RasterArray
     raster = to_raster(
@@ -1160,11 +1209,15 @@ def process_single_storm(
     tc_tracks = prepare_track_for_climada(storm_event)
     haz = generate_hazard_per_track(tc_tracks, centroids)
 
+    # One land lookup per storm: the landfall check and both clips share its unioned geometry.
+    storm_land = StormLand(basin, buffer=5.0)
+
     storm_intensity = generate_intensity_single_storm(
         haz=haz,
         centroids=centroids,
         tc_tracks=tc_tracks,
         basin=basin,
+        storm_land=storm_land,
         wind_threshold=17.0,
     )
     if storm_intensity is None:
@@ -1197,6 +1250,7 @@ def process_single_storm(
     storm_exposure = compute_exposure_single_storm(
         storm_da=storm_speed,
         basin=basin,
+        storm_land=storm_land,
         wind_threshold=17.0,
     )
     if storm_exposure is None:
@@ -1273,7 +1327,7 @@ def main(
 
     print(f"Generated hazard for {len(tracks.data)} storms in {basin} basin for year {year}.")
 
-    extent_rows = []
+    failed_storms: list[str] = []
     for i, storm_event in enumerate(tracks.data):
         storm_id = storm_event.sid
         print(f"Processing storm {i+1}/{len(tracks.data)}: {storm_event.name} (ID: {storm_id})")
@@ -1299,14 +1353,15 @@ def main(
                 )
             except Exception:
                 pass
+            failed_storms.append(str(storm_id))
             continue
 
         if extent_row is None:
             continue
 
-        extent_rows.append(extent_row)
+        # One row per storm file (the summary concatenates them).
         save_storm_extent(
-            storm_df_extent=pd.DataFrame(extent_rows),
+            storm_df_extent=pd.DataFrame([extent_row]),
             storm_id=extent_row["storm_id"],
             source_id=source_id, variant_label=variant_label,
             experiment_id=experiment_id, year=year, basin=basin,
@@ -1322,6 +1377,15 @@ def main(
         basin=basin,
         save_root=save_root,
     )
+
+    if failed_storms:
+        # No completion flag and a non-zero exit, so Jobmon retries the task (and a later launch resubmits
+        # it); completed storms short-circuit on their logs, so only the failed ones recompute.
+        print(
+            f"❌ {basin} {year} incomplete: {len(failed_storms)} storm(s) failed {failed_storms}; "
+            f"not writing the task completion flag."
+        )
+        raise SystemExit(1)
 
     write_task_complete_marker(
         source_id=source_id, variant_label=variant_label,

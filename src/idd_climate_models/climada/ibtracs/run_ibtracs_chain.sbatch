@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the IBTrACS CLIMADA stages in order for one variant: 1 -> 2 -> 3 -> 4a (admin 0, 1) -> 4b (admin 0, 1).
+# Run the IBTrACS CLIMADA stages in order for one variant: 1 -> 2 -> 3 (admin 0, 1) -> 4a (admin 0, 1) -> 4b (admin 0, 1).
 # Each launcher waits for its jobmon workflow; the chain stops at the first stage that does not finish
 # with status D. Launchers skip work already on disk, so resubmitting resumes where it stopped.
 # Usage: IBTRACS_VARIANT=all_agencies sbatch run_ibtracs_chain.sbatch   (FROM_STEP=<n> to start later)
@@ -19,7 +19,8 @@ cd $D
 STEPS=(
   "01_climada_intensity_launcher.py"
   "02_relative_risk_launcher.py"
-  "03_admin_level_paf_launcher.py"
+  "03_admin_level_paf_launcher.py --admin_level 0"
+  "03_admin_level_paf_launcher.py --admin_level 1"
   "04_admin_level_exposure_a_launcher.py --admin_level 0"
   "04_admin_level_exposure_a_launcher.py --admin_level 1"
   "04_admin_level_exposure_b_launcher.py --admin_level 0"

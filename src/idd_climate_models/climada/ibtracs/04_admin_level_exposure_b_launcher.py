@@ -9,9 +9,16 @@ import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_a
 
 
 import argparse as _argparse
-_ap = _argparse.ArgumentParser()
-_ap.add_argument("--admin_level", type=int, default=1, choices=[0, 1])
-ADMIN_LEVEL = _ap.parse_args().admin_level
+_ap = _argparse.ArgumentParser(description="Launch IBTrACS stage 4B (one task per storm) for one admin level")
+_ap.add_argument("--admin_level", type=int, required=True, choices=[0, 1])
+_ap.add_argument("--max_concurrent", type=int, default=300,
+                 help="Jobmon max_concurrently_running for the workflow")
+_ap.add_argument("--timeout_days", type=float, default=5,
+                 help="Stop the Jobmon client after this long (resumable)")
+_ap.add_argument("--dry_run", action="store_true",
+                 help="Build the task list and print the summary; submit nothing")
+_args = _ap.parse_args()
+ADMIN_LEVEL = _args.admin_level
 
 META_ROOT = (cfg.stage_root(f"stage4a_metadata_admin{ADMIN_LEVEL}")
              / cfg.SOURCE_ID / cfg.VARIANT_LABEL / cfg.EXPERIMENT_ID)
@@ -59,12 +66,19 @@ for pf in parquet_files:
         dfs.append(pd.read_parquet(pf))
     except Exception as e:
         print(f"Error reading {pf}: {e}")
-full_df = pd.concat(dfs, ignore_index=True)
-full_df = full_df[["storm_id", "year", "basin"]].drop_duplicates()
+# 4A writes an empty parquet for a storm that meets no admin; those carry no columns.
+dfs = [d for d in dfs if not d.empty and {"storm_id", "year", "basin"} <= set(d.columns)]
+if dfs:
+    full_df = pd.concat(dfs, ignore_index=True)
+    full_df = full_df[["storm_id", "year", "basin"]].drop_duplicates()
+else:
+    print(f"No stage 4A storm metadata with rows under {META_ROOT}")
+    full_df = pd.DataFrame(columns=["storm_id", "year", "basin"])
 full_df = cfg.filter_tasks(full_df)
 
-# Flat 5-min / 5G defaults — most historical storms are small.
-full_df['runtime'] = '5m'
+# Flat 20-min / 5G defaults: most historical storms are small, but every task
+# reads the whole admin shapefile (NA admin 1: a 641 MB .shp).
+full_df['runtime'] = '20m'
 full_df['memory'] = '5G'
 
 
@@ -89,6 +103,18 @@ print(
 )
 full_df = full_df[~_completed_mask].copy()
 
+if _args.dry_run:
+    print(f"Admin level {ADMIN_LEVEL}: {len(full_df)} storm tasks would be submitted to {SAVE_ROOT}")
+    if len(full_df):
+        print(full_df.groupby("basin").size().rename("n_tasks").to_string())
+    print("DRY RUN: nothing submitted.")
+    raise SystemExit(0)
+
+if full_df.empty:
+    # run_ibtracs_chain.sbatch treats this line as success
+    print("ℹ️ No tasks to submit (all complete on disk).")
+    raise SystemExit(0)
+
 
 project = "proj_rapidresponse"
 user = getpass.getuser()
@@ -100,7 +126,7 @@ tool = Tool(name="CLIMADA_stage4b_ibtracs")
 
 workflow = tool.create_workflow(
     name=f"CLIMADA_stage4b_ibtracs_{wf_uuid}",
-    # max_concurrently_running = 100,
+    max_concurrently_running=_args.max_concurrent,
 )
 
 workflow.set_default_compute_resources_from_dict(
@@ -175,11 +201,8 @@ print(f"Number of tasks: {len(tasks)}")
 print(f"Number of task templates created: {len(task_templates)}")
 
 
-if tasks:
-    workflow.add_tasks(tasks)
-    print("✅ Tasks successfully added to workflow.")
-else:
-    print("ℹ️ No tasks to submit (all complete on disk).")
+workflow.add_tasks(tasks)
+print("✅ Tasks successfully added to workflow.")
 
 try:
     workflow.bind()
@@ -192,7 +215,7 @@ except Exception as e:
     raise SystemExit(1)
 
 try:
-    status = workflow.run(seconds_until_timeout=432000)  # 5 days (jobmon default is 10 h)
+    status = workflow.run(seconds_until_timeout=int(_args.timeout_days * 24 * 3600))  # jobmon default is 10 h
     print(f"Workflow {workflow.workflow_id} completed with status {status}.")
 except Exception as e:
     print(f"❌ Workflow submission failed: {e}")

@@ -1,10 +1,20 @@
+import argparse
 import getpass
+import subprocess
+import sys
 import uuid
 from pathlib import Path
 
 import pandas as pd  # type: ignore
 from jobmon.client.tool import Tool  # type: ignore
 import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
+
+parser = argparse.ArgumentParser(description="Launch IBTrACS CLIMADA stage 1 (intensity / exposure hours) tasks")
+parser.add_argument("--dry_run", action="store_true",
+                    help="build the task list and templates, print them, and exit before binding the workflow")
+parser.add_argument("--max_concurrent", type=int, default=300,
+                    help="max tasks of this workflow running at once (default 300)")
+args = parser.parse_args()
 
 
 YEARS = cfg.YEARS  # official 1970-2025, all_agencies 1950-2025
@@ -38,8 +48,9 @@ year_basin_combinations = pd.DataFrame(
 year_basin_combinations = cfg.filter_tasks(year_basin_combinations)
 
 
-# Per-basin runtime budget (rough, basin-traffic-dependent). Memory is a flat
-# 20G — the basins that genuinely need more get caught by the resource scale.
+# Per-basin runtime budget (rough, basin-traffic-dependent). Memory starts at a
+# flat 7G for every task; tasks that run out of memory or time are retried up to
+# 5 attempts with memory and runtime scaled by 1.5x each time (7G -> 10G -> 15G ...).
 def assign_runtime(basin):
     if basin in ['NA', 'WP']:
         return '60m'
@@ -73,6 +84,13 @@ print(
 )
 
 
+# Tasks run this launcher's python (cfg.task_command uses sys.executable). From an
+# environment without CLIMADA every task would fail on import within seconds, so
+# check before submitting anything.
+if subprocess.run([sys.executable, "-c", "import climada"], capture_output=True).returncode != 0:
+    raise SystemExit(f"❌ {sys.executable} cannot import climada. Run the launcher with climada_env's python.")
+print(f"Tasks will run with {sys.executable}")
+
 user = getpass.getuser()
 project = "proj_rapidresponse"
 wf_uuid = uuid.uuid4()
@@ -88,7 +106,7 @@ print(f"IBTrACS variant: {cfg.IBTRACS_VARIANT}; years {YEARS[0]}-{YEARS[-1]}; sa
 
 workflow = tool.create_workflow(
     name=f"IBTracs_{wf_uuid}",
-    # max_concurrently_running = 100,
+    max_concurrently_running=args.max_concurrent,
 )
 
 
@@ -152,6 +170,15 @@ for row in remaining_meta.itertuples():
 
 
 print(f"Number of tasks: {len(tasks)}")
+
+if args.dry_run:
+    print(f"Dry run: {len(tasks)} tasks in {len(task_templates)} templates (max_concurrent {args.max_concurrent}); "
+          f"not binding or running the workflow.")
+    for t in tasks[:10]:
+        print(f"  {t.name}: {t.command}")
+    if len(tasks) > 10:
+        print(f"  ... and {len(tasks) - 10} more")
+    raise SystemExit(0)
 
 if tasks:
     workflow.add_tasks(tasks)
