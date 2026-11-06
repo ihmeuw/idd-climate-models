@@ -29,6 +29,8 @@ parser.add_argument("--draws_per_batch", type=int, default=5,
 parser.add_argument("--memory_gb", type=int, default=None, help="memory per task (default 35)")
 parser.add_argument("--runtime_min", type=int, default=None,
                     help="runtime per task (default: binned by storm count)")
+parser.add_argument("--max_concurrent", type=int, default=None,
+                    help="max tasks running at once (default: no limit); total memory = this x --memory_gb")
 args = parser.parse_args()
 
 RUN_CONFIG = build_run_config(args.reestimate_central_pressure, args.convert_wind_to_knots)
@@ -270,7 +272,7 @@ tool = Tool(name="CLIMADA_state1")
 # Create a workflow, and set the executor
 workflow = tool.create_workflow(
     name=f"CLIMADA_state1_{wf_uuid}",
-    # max_concurrently_running = 100,
+    **({"max_concurrently_running": args.max_concurrent} if args.max_concurrent else {}),
 )
 
 

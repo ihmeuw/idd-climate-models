@@ -11,6 +11,8 @@ generators in ../prep) reads its inputs and output roots from here.
          Storm draws 1-100 all belong to ERA5/deg1p0 (storm_draw_table_era5.csv) and use the same
          relative-risk samples as the same storm draw in storm_draw_table.csv. Population totals from 1950.
          ERA5_CLIMADA_INPUT_ROOT overrides the input folder.
+         ERA5_VARIANT=deg0p25 runs the 0.25 degree tc_risk tracks instead: output roots stage1_v3_era5_deg0p25, ...,
+         draws 1-100 as ERA5/deg0p25 in storm_draw_table_era5_deg0p25.csv (same relative-risk samples per draw).
 
 Launch a stage for ERA5 with:  CLIMADA_SOURCE=era5 python 0X_..._launcher.py
 """
@@ -29,14 +31,25 @@ CLIMADA_ROOT = MODEL_ROOT / "climada"
 OUTPUT_ROOT = CLIMADA_ROOT / "output"
 
 if IS_ERA5:
+    # ERA5_VARIANT picks the tc_risk resolution: deg1p0 (default) or deg0p25. Each has its own tc_risk run
+    # folder, output suffix and storm draw table, so the two never read or write each other's outputs.
+    ERA5_VARIANT = os.environ.get("ERA5_VARIANT") or "deg1p0"
+    _ERA5_VARIANTS = {  # variant: (tc_risk run folder in scratch, output suffix, storm draw table)
+        "deg1p0": ("era5_tc_risk_run_ibtracs_all", "_era5", "storm_draw_table_era5.csv"),
+        "deg0p25": ("era5_tc_risk_run_ibtracs_all_deg0p25", "_era5_deg0p25", "storm_draw_table_era5_deg0p25.csv"),
+    }
+    if ERA5_VARIANT not in _ERA5_VARIANTS:
+        raise ValueError(f"ERA5_VARIANT must be one of {sorted(_ERA5_VARIANTS)}, got {ERA5_VARIANT!r}")
+    _run_folder, _SUFFIX, _draw_table = _ERA5_VARIANTS[ERA5_VARIANT]
     INPUT_ROOT = Path(os.environ.get(
         "ERA5_CLIMADA_INPUT_ROOT",
-        "/mnt/share/scratch/users/mfiking/era5_tc_risk_run_ibtracs_all/climada_5yr/input/era5"))
-    STORM_DRAW_TABLE_PATH = MODEL_ROOT / "storm_draw_table_era5.csv"
+        f"/mnt/share/scratch/users/mfiking/{_run_folder}/climada_5yr/input/era5"))
+    STORM_DRAW_TABLE_PATH = MODEL_ROOT / _draw_table
     POP_TOTALS_PATH = MODEL_ROOT / "fhs_population_2023_all_years_1950_2100.parquet"
     BASELINE_BATCH_YEAR = None
-    _SUFFIX = "_era5"
+    # deg1p0 task commands stay exactly as before (no ERA5_VARIANT), so its jobmon resumes still match.
     PYTHON = "env CLIMADA_SOURCE=era5" + (
+        f" ERA5_VARIANT={ERA5_VARIANT}" if ERA5_VARIANT != "deg1p0" else "") + (
         f" ERA5_CLIMADA_INPUT_ROOT={os.environ['ERA5_CLIMADA_INPUT_ROOT']}"
         if "ERA5_CLIMADA_INPUT_ROOT" in os.environ else "") + " python"
 else:
