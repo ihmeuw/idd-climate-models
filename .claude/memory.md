@@ -824,3 +824,93 @@ RESUME PROMPT: "Continue idd-climate-models: check ERA5 1.0 CLIMADA chain 205308
 - TE 1950-1969 download (874307, wf 648389) DONE 04:55 status D. Verified all 260 files: counts, 0775, 730/732 steps
   (2 per day; partitions A-D split by hour of day), every day present, same hours as 1970, sizes 0.99-1.01x 1970; staging empty.
 - Slow delete 2081263: 1.9M files deleted by 07:00, running.
+
+## 2026-11-05 09:45 status
+- ERA5 1.0 CLIMADA chain 2131064, stage 3 admin0 (wf 649427): ~260/2108 done 09:37, ~5/min, no OOM since restart. Expect stage 3 admin0 to finish mid/late afternoon; admin1 overnight; 4A/4B untested for ERA5. bcreiner results realistically Fri at the earliest.
+- ERA5 0.25 chunked 2129851: chunk 1950-1964 done 08:40 (99/99 basin-years, 90 GB staged removed); chunk 1965-1979 running; 16,663 draw markers.
+- Drafted a status message for bcreiner (in chat).
+- Resume prompt: "Continue idd-climate-models: check ERA5 1.0 CLIMADA chain 2131064 (log climada_chain_2131064.log), ERA5 0.25 chunked 2129851, slow delete 2081263; see .claude/memory.md."
+
+## 2026-11-05 ~10:00 IBTrACS pipeline parity with CMIP6
+- User asked: update climada/ibtracs/ pipeline to match the optimized climada/main/ (CMIP6) pipeline.
+- Found: ibtracs/ is a heavily diverged early copy of main (670-2150 differing lines per stage main); ibtracs stage 1 writes per-storm netCDF, main writes zarr.
+- Launched 5 read-only gap-analysis agents (one per stage 1/2/3/4A/4B). Next: consolidate, propose port plan (output-identical perf changes + correctness fixes, e.g. c31ecfe 4B invalid-geometry repair), verify by rerunning into a scratch IBTRACS_OUTPUT_ROOT and diffing against official.
+- Gap reports in: stage 2 (no current-output bugs; latent swallowed failures, no stage1 gate, eager .load, gdal_env, launcher 1m/1G), stage 4A (REAL BUG: no to_pm180 -> globe-wide pop windows; NZ x2 + France x1 admin0 rows wrong, maybe Fiji east-of-180; also swallowed admin errors, 226 empty storm parquets/level; admin1 shapes 3,671 full set vs CMIP6 280 FHS = design question), stage 3 (missing dels/to_pm180 inflate memory; failed admins swallowed; no admin1 support in climada/ibtracs).
+- IMPORTANT: ibtracs_stage3_admin1 (324 files, all dated 2026-06-22, EP 0 files, SP 10) predates the lon fix and feeds bedalton's ibtracs_stage3_admin0_admin1_consolidated -> stale; must be flagged in bedalton message and regenerated (needs admin_level switch ported to ibtracs stage 3).
+- Waiting on stage 1 and 4B reports.
+
+## 2026-11-05 ~10:30 IBTrACS corrected rerun (user: "rerun the correct ibtracs pipeline")
+- User decisions: keep full admin 1 set (3,671) for 4A/4B admin 1; rerun BOTH official and all_agencies.
+- New correctness findings: stage 1 drops storms crossing 31 Dec (41 official: 24 SI, 15 SP, 2 WP; 69 all-agency) - "No valid exposure" skip logs in ibtracs*_stage1_logs; 4A/4B/3 lack to_pm180 (NZ x2, France x1 admin0 4A rows globe-wide windows); 4B admin1 total_population = 1.0 placeholder for ~98% rows (LBD loc_ids not in FHS pop file) - surfaced to user, not changed; ibtracs_stage3_admin1 is June/stale.
+- Done by me: rewrote ibtracs/03 main+launcher (admin_level, both causes per task, to_pm180, normalize_longitudes, dels, fail->exit1, .no_intersection marker, gdal_env), copied gdal_env.py into ibtracs/, chain adds stage 3 admin 1 step. Test job 2202180 (scratch ibtracs_parity/test_s3, stage2 symlinked to official).
+- Agents implementing stages 1, 2, 4A, 4B (each only its own files) + verifying in scratch ibtracs_parity/test_s*.
+- Plan: full rerun both variants into scratch root (stage1 315M/660M, small), compare vs official, user swaps in. Not committed yet.
+- Swap script written: /mnt/share/scratch/users/mfiking/ibtracs_parity/REPLACE_ibtracs_with_rerun.sh (dry run default; GO=1 replaces; needs rerun/READY_TO_SWAP written by me after comparison; backup to ibtracs_parity/pre_rerun_backup). Full rerun root will be ibtracs_parity/rerun (both variants).
+- Stage 3 test 1992 SP admin0: IDENTICAL to official, 221 s, 11 GB RSS. compare script ibtracs_parity/compare_s3.py.
+- Stage 2 agent done: both causes/task, eager load, fail->exit1, stage1 gate, 6 basin-years byte-identical; fixed <1KB TIF deletion bug (790-byte valid TIFs).
+- Stage 4A agent done: identical rows/values on 8 year-basins x 2 levels (only <=3.7e-9 m xmin/xmax on east-of-180 pieces); RETRACTED NZ/France 'bug' (multi-piece admins across 180, by design). 4A now writes <year>/<basin>/_task_complete.flag; needs FRESH output root for clean rerun. 2010 NA admin1 bounds differ <=5e-5 m vs official even with old code (env drift).
+- Stage 4B agent done: admin0 5/5 identical; admin1 4/5 identical; NA admin1 diff = fhs_population_2023_all_years.parquet updated 2026-06-16 (after 05-28 official run) -> full rerun turns 2,350 admin1 rows from total_population 1.0 to real values (114 locs). 4B needs archive nodes (/snfs1). Stage 3 Vanuatu (loc 30) 1998 SP cvd pop_exposed 185810.03->185802.22 reproduced without to_pm180 and cvd-only; running original HEAD code today (job 2211691) to test env drift.
+- Stage 3 Vanuatu diff explained: ORIGINAL HEAD code run today gives same 185802.22 -> env/input drift, new code == old code today.
+- Stage 3 tests all pass (admin0 identical; admin1 2010 NA/2016 WP identical to June files); peak 11-13G -> launcher NA/NI 30G, others 20G. Waiting on stage 1 agent, then launch full chains into ibtracs_parity/rerun.
+- 11:00 Committed 074a7e1 (all IBTrACS stage fixes). Launched full chains into /mnt/share/scratch/users/mfiking/ibtracs_parity/rerun: official Slurm 2211909, all_agencies 2211910 (logs /mnt/share/scratch/users/mfiking/ibtracs_chain_<id>.log). Next: when complete, compare vs official (expect identical except year-crossing storms, admin1 pop placeholders->real for 114 locs, stage3 admin1 new EP/SP, small env drift), write rerun/READY_TO_SWAP, tell user to run REPLACE script.
+
+### 12:02 2026-11-05 — IBTrACS rerun progress
+- official chain 2211909: steps 0-6 done (status D); step 7 (4B admin1) started 11:56.
+- all_agencies chain 2211910: steps 0-5 done; step 6 (4B admin0) started 11:50.
+- Much faster than estimated. Expect both done ~1:30-2 pm; then compare_full.py for each variant, then READY_TO_SWAP.
+
+### 12:10 2026-11-05 — bedalton message redrafted
+- Redrafted the "rerun PAFs" message for bedalton to cover the EP/SP longitude fix (from 11-04) plus the 11-05 rerun: year-crossing storms (41 official / 69 all-agency), stage 3 admin 1 refresh, 4B admin 1 total_population placeholder, population totals file update, failures now retried instead of dropped.
+- Send only AFTER the swap; fill final storm counts from compare_full.py if they differ.
+
+### 12:31 2026-11-05 — IBTrACS chains COMPLETE
+- official 2211909 done 12:06, all_agencies 2211910 done 12:29; all 8 steps status D.
+- compare_full.py submitted: official 2337098, all_agencies 2337099 (logs ibtracs_parity/compare_<v>_<jobid>.log).
+- Next: review unexplained diffs; if only expected, write rerun/READY_TO_SWAP and tell user to run swap script.
+
+### 13:05 2026-11-05 — comparison results (compare_<v>_all.csv in ibtracs_parity)
+- Nothing missing in rerun, either variant. Stage 1 common storms all identical.
+- official: 76 new storms = 41 year-crossing (24 SI,15 SP,2 WP) + **35 NA storms (not year-crossing)** incl. Mitch 1998, Kirk 2024, Nate 2017, Irene 1999; ~147M person-exposures added. Old team NA official files are from 2026-05-27 with "No valid intensity". NA code logic unchanged May->66347f7; LBD admin0 .shp on /snfs1 was modified 2026-08-24 (candidate cause). Testing 66347f7 code on 1998/2024 NA: Slurm 2340457, folder ibtracs_parity/s1_old_na.
+- all_agencies: 69 new (matches year-crossing), team copy (11-04) already has the 35 NA storms.
+- Drift in basin-years without new storms: <=0.4% (mostly 1e-5). Existing storms in basin-years with new storms: up to ~6% (grid template grows); one small 2018 WP storm 2k->7k.
+- 4B admin1 official: 585+144 files total_population placeholder->real (pop file update).
+- NOTE compare CSVs: read with keep_default_na=False (NA basin -> NaN otherwise).
+
+### 13:15 2026-11-05 — READY_TO_SWAP written
+- Old code (66347f7) run today keeps Earl + Mitch 1998 NA -> 35 NA storms are from LBD shapefile change after May run, not our code. Kirk 2024 test still running (2340457).
+- Wrote rerun/READY_TO_SWAP. Dry run of swap script started by me (bg b4imnuxos). User runs GO=1 themselves.
+- ERA5: no rerun needed (main stage 1 already sums lifetime; reads current shapefile). Compare ERA5 vs IBTrACS only after the swap.
+- Pending: user swap -> verify team folders -> finalize bedalton message (add 35 NA storms section, official only).
+
+### 14:25 2026-11-05 — other workflows
+- User is running the IBTrACS swap (GO=1). bedalton message drafted (concise: NA shapefile issue 35 storms official; year-crossing 41/69; admin1 pop placeholder note; rerun 2 files). Send after swap.
+- ERA5 1.0 chain 2131064: stage 3 admin0 wf 649427 ~1043/2108 completed (sacct), 296 running, ~2.8/min -> ETA ~8-9 pm; then admin1, 4A, 4B overnight. jobmon workflow status shows zeros (broken) - use sacct COMPLETED count.
+- ERA5 0.25 chunked 2129851: chunks 1950-64, 65-79, 80-94 done (~1.5-2.3 h each); 1995-2009 started 13:14. ETA tc_risk done ~early evening.
+- Slow delete 2081263 COMPLETED 12:45 (climada_test4 removed).
+- 14:35 raised ERA5 stage 3 admin0 wf 649427 concurrency 300 -> 600 (jobmon workflow concurrency -w 649427 -m 600). Later chain steps still launch at default 300 (03/04a) / 2500 (04b); raise each with the same command when it starts.
+
+### 14:23 2026-11-05 — IBTrACS swap VERIFIED
+- User ran GO=1 swap. All 18 team folders (both variants) match rerun exactly (diff -rq 0), counts match, backups complete in ibtracs_parity/pre_rerun_backup, no .incoming leftovers. bedalton message cleared to send.
+- Next: ERA5 1.0 vs IBTrACS by-country comparison once ERA5 4B done; bcreiner message.
+- 14:36 Checked 4A agent's 'east-of-180 piece may be missed' worry: IBTrACS 2012/2018 SP 4A population_affected matches 4B within ~1-4% for Samoa (27), Am. Samoa (298), Tonga (29). Not a real gap; main/ERA5 4A fine. Waiting on ERA5 1.0 chain + 0.25 tc_risk.
+
+### 19:55 2026-11-05 — status
+- ERA5 1.0 stage 3 admin0 (wf 649427): 2079/2108 done; 29 long tail tasks (390m/66G template, 4-6.5 h each; 5 TIMEOUTs so far, retries x1.5). Expect tail ~10 pm-midnight, then admin1/4A/4B -> results Fri.
+- ERA5 0.25: chunks to 2009 done; chunk 2010-2025 started 15:48, 1 tc_risk task left (retry, 72G). Then combine.
+
+### 19:57 2026-11-05 — ERA5 1.0 parallelized
+- Stage 3 admin1 (dep: stage 2 only) launched separately: Slurm 2702717, log scratch era5_s3_admin1_2702717.log, --max_concurrent 600.
+- 4A->4B0->4B1 (dep: stage 1 only) launched as chain FROM_STEP=4: Slurm 2702718, log climada_chain_2702718.log. Raise 4A concurrency via jobmon once bound.
+- Guard 2702719 scancels original chain 2131064 as soon as its log says 'step 2 done' (so it never launches duplicate step 3+). If admin0 has FATALs the chain stops itself; then rerun only stage 3 admin0 failures.
+- 0.25 tc_risk: last chunk 2010-2025 running.
+- 21:40 stage3 admin1 wf 649997 1867/2108 done; 4A wf 649996 (925 groups/level, admin0 then admin1) 572 done, raised cap 300->600; stage3 admin0 9 tasks left; no failures.
+
+### 21:55 2026-11-05 — overnight setup (user checks in the morning)
+- ERA5 1.0 jobs:
+  - original chain 2131064: only stage 3 admin0 tail left (wf 649427). Guard 2702719 scancels it at 'step 2 done'.
+  - stage 3 admin1: Slurm 2702717, wf 649997 (log scratch era5_s3_admin1_2702717.log).
+  - 4A: chain 2702718 step 4, wf 649996 (cap 600). Split job 2743211 (scratch era5_4b_split.sh/.log) cancels 2702718 at 'step 4 done' and submits 4B admin0 + admin1 in parallel (era5_4b_admin{0,1}_<id>.log, --max_concurrent 1500 each).
+- ERA5 0.25 tc_risk chunked 2129851: last chunk 2010-2025 then combine. CLIMADA 0.25 NOT set up yet (needs suffix/draw rows/input root).
+- Morning checks: each log for 'completed with status D'; any FATAL -> rerun that launcher (skips done on disk). stage 3 admin0 failures -> `CLIMADA_SOURCE=era5 python 03_admin_level_paf_launcher.py --admin_level 0` from climada/main.
+- Then: by-country ERA5 1.0 vs IBTrACS all-agency (main) + official comparison; fill bcreiner message.
+- Resume prompt: "Continue idd-climate-models: check ERA5 1.0 overnight jobs (2131064 guard 2702719, s3 admin1 2702717, 4A chain 2702718, 4B split 2743211) and 0.25 tc_risk 2129851; see .claude/memory.md 21:55 entry."
