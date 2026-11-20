@@ -4,6 +4,19 @@ to tropical cyclone track NetCDF files from the tropical_cyclone_risk model.
 
 This script processes tracks from:
 https://github.com/linjonathan/tropical_cyclone_risk
+
+LEGACY CENTRAL PRESSURE (documented 2026-11-20; the code and existing files are left as they are)
+  The `central_pressure` this writes into the CLIMADA input files is NOT used by current CLIMADA runs:
+  stage 1 runs with --reestimate_central_pressure and replaces it with CLIMADA's fit
+  (climada/main/01_climada_intensity_main.py, estimate_central_pressure_with_climada).
+  The stored value has two known problems, so do not use it:
+    - it is the ensemble estimate (0.6 x CLIMADA fit + 0.4 x a Dvorak-style table), not the CLIMADA fit;
+    - it is computed on TC-risk's raw longitude (0..360, past 360 for Atlantic storms crossing 0E), while
+      CLIMADA's fit expects -180..180, so western-hemisphere points (NA, EP, SP east of 180) are about
+      12.7 hPa (0.03536 x 360) too deep, more for lon > 360.
+  The stored RMW and ROCI are not used either: stage 1 passes radius_max_wind = 0, so CLIMADA estimates
+  it from pressure. Willoughby / shear RMW in tc_estimation.py also take knots where the published
+  formulas take m/s and return km labelled nm. `environmental_pressure` (1013 - 0.15|lat| hPa) IS used.
 """
 
 import numpy as np
@@ -214,7 +227,10 @@ def add_tc_parameters_to_track(ds, track_year, track_num,
 def add_parameters_to_dataset(ds, args):
     """
     Add TC parameters to all tracks in a NetCDF file.
-    
+
+    The central_pressure, rmw and roci written here are legacy and unused by current CLIMADA runs (see the
+    module docstring); environmental_pressure is used.
+
     Parameters
     ----------
     input_file : str or Path

@@ -124,11 +124,6 @@ def to_raster(
         no_data_value=no_data_value,
     )
 
-def knots_to_ms(knots):
-    """Convert wind speed from knots to meters per second (1 knot = 0.514444 m/s)."""
-    return knots * 0.514444
-
-
 class RRInterpolator(NamedTuple):
     """Relative-risk interpolation context for one RR curve, built once per task."""
     interp: object       # interp1d callable over windspeed_ms -> RR
@@ -139,7 +134,10 @@ class RRInterpolator(NamedTuple):
 
 
 def build_rr_interpolator(rr_samples_df: pd.DataFrame, sample_name: str) -> RRInterpolator:
-    windspeed_ms = knots_to_ms(rr_samples_df["windspeed"].values)
+    # The RR tables' windspeed column is already in m/s (25-125 kt in 5 kt steps, converted: 12.8611 ...
+    # 64.3055), the unit of the CLIMADA intensity, so it is used as is. Converting it from knots again
+    # (as before 2026-11-20) put each pixel on the RR for ~1.94x its wind.
+    windspeed_ms = rr_samples_df["windspeed"].values
     rr_values = rr_samples_df[sample_name].values
 
     interp = interp1d(

@@ -467,7 +467,10 @@ def create_storm_list_file(ds_multi, args):
         data_vars={
             "lon": (("n_trk", "time"), lon),
             "lat": (("n_trk", "time"), lat),
+            # NOTE: vmax_trks is m/s although the file attribute below says "kn" (legacy label, left as is;
+            # CLIMADA's H08 wind field uses pressure, and stage 1 converts m/s -> kn for its pressure fit).
             "max_sustained_wind": (("n_trk", "time"), ds_multi["vmax_trks"].values),
+            # Legacy, unused by current CLIMADA runs: stage 1 re-estimates it (see add_tc_params docstring).
             "central_pressure": (("n_trk", "time"), ds_multi["central_pressure"].values),
             "environmental_pressure": (("n_trk", "time"), ds_multi["environmental_pressure"].values),
             "time_step": (("n_trk", "time"), np.full((n_trk, n_time), dt_hours)),

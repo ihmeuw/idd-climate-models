@@ -24,7 +24,7 @@ def build_run_config(reestimate_central_pressure: bool, convert_wind_to_knots: b
     return {
         "central_pressure_source": (
             "climada_fit: climada.hazard.tc_tracks._estimate_pressure"
-            "(lat, lon in 0..360, v_max in kn)"
+            "(lat, lon in -180..180, v_max in kn)"
             if reestimate_central_pressure
             else "input_file (ensemble estimate)"
         ),

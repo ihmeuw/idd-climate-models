@@ -1,11 +1,21 @@
 """
+LEGACY DIAGNOSTIC, not part of the pipeline: nothing calls it, and it is kept only as a record.
+
 Check stage 1's re-estimated central pressure against the pipeline's
 non-ensemble estimate for one draw.
 
 Runs add_parameters_to_dataset(..., use_ensemble=False) on the raw TC-risk
 draw and compares it with estimate_central_pressure_with_climada applied to
-the CLIMADA input file for the same draw. They must agree within float
-tolerance (both fit on TC-risk's 0..360 longitude).
+the CLIMADA input file for the same draw.
+
+Until 2026-11-20 both fit on TC-risk's 0..360 longitude and agreed within float
+tolerance. Since then stage 1 passes the input files' -180..180 longitude, the
+convention CLIMADA's fit was made in (see estimate_central_pressure_with_climada),
+while add_tc_params still uses 0..360 (its pressure is legacy and unused; see the
+add_tc_params docstring). So the two now differ by 0.03536 x 360 = 12.7 hPa
+(stage 1 shallower) at every western-hemisphere point (NA, EP, SP east of 180),
+and more where TC-risk's longitude passes 360. Eastern-hemisphere points still
+agree. A failure here is therefore expected and is not a stage 1 error.
 
 Usage (CLIMADA env):
     python compare_central_pressure_to_pipeline.py \

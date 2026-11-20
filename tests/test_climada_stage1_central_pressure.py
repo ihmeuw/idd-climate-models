@@ -77,7 +77,7 @@ class TestCentralPressureReestimation(unittest.TestCase):
         expected = _estimate_pressure(
             np.full(ds["lat"].shape, np.nan),
             ds["lat"].values,
-            ds["lon"].values % 360,
+            ds["lon"].values,
             ds["max_sustained_wind"].values * MS_TO_KN,
         )
         np.testing.assert_array_equal(out["central_pressure"].values, expected)
@@ -92,22 +92,22 @@ class TestCentralPressureReestimation(unittest.TestCase):
         for var in ("environmental_pressure", "lon", "lat", "max_sustained_wind"):
             xr.testing.assert_identical(out[var], ds[var])
 
-    def test_lon_fit_in_0_360_like_the_pipeline(self):
-        # Input files store -110; TC-risk and add_tc_params use 250.
-        ds_east = make_input_dataset(lon=np.full((3, 6), 250.0))
-        ds_west = ds_east.assign(lon=ds_east["lon"] - 360.0)
+    def test_lon_used_as_stored_minus180_180(self):
+        # Input files store -110 (TC-risk's 250). CLIMADA's fit takes -180..180 longitude, as IBTrACS and
+        # CLIMADA's FAST reader use; feeding 250 instead would make the pressure 0.03536 * 360 hPa deeper.
+        ds_west = make_input_dataset(lon=np.full((3, 6), -110.0))
         expected = _estimate_pressure(
-            np.full((3, 6), np.nan), ds_east["lat"].values, ds_east["lon"].values,
-            ds_east["max_sustained_wind"].values * MS_TO_KN,
+            np.full((3, 6), np.nan), ds_west["lat"].values, ds_west["lon"].values,
+            ds_west["max_sustained_wind"].values * MS_TO_KN,
         )
-        np.testing.assert_array_equal(
-            stage1.estimate_central_pressure_with_climada(ds_west)["central_pressure"].values, expected,
+        out = stage1.estimate_central_pressure_with_climada(ds_west)["central_pressure"].values
+        np.testing.assert_array_equal(out, expected)
+        as_0_360 = _estimate_pressure(
+            np.full((3, 6), np.nan), ds_west["lat"].values, ds_west["lon"].values % 360,
+            ds_west["max_sustained_wind"].values * MS_TO_KN,
         )
-        np.testing.assert_allclose(
-            stage1.estimate_central_pressure_with_climada(ds_east)["central_pressure"].values,
-            stage1.estimate_central_pressure_with_climada(ds_west)["central_pressure"].values,
-            rtol=0, atol=1e-9,
-        )
+        valid = np.isfinite(out)
+        np.testing.assert_allclose(out[valid] - as_0_360[valid], 0.03536 * 360, rtol=0, atol=1e-6)
 
 
 class TestEstimatePressureImplementationsAgree(unittest.TestCase):

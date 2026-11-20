@@ -115,11 +115,14 @@ def estimate_central_pressure_with_climada(ds: xr.Dataset) -> xr.Dataset:
     non-ensemble estimate. `environmental_pressure` is left as read.
 
     The input files hold TC-risk's vmax_trks in m/s (labelled "kn"), so wind
-    is converted to knots for the fit. Longitude is put back in 0..360, as
-    TC-risk outputs it and as add_tc_params fit it, so the result equals the
-    pipeline's use_ensemble=False estimate (the input files store -180..180).
+    is converted to knots for the fit. Longitude is passed as stored in the
+    input files, -180..180: CLIMADA's fit (c_lon = -0.03536 hPa/deg) was made on
+    IBTrACS longitudes (mostly -180..180), and CLIMADA's own FAST reader also
+    converts to -180..180 before calling it. Until 2026-11-20 this applied
+    `lon % 360`, which made every western-hemisphere point 12.7 hPa too deep
+    (0.03536 x 360).
     """
-    lon = ds["lon"].values % 360
+    lon = ds["lon"].values
     vmax_kn = ds["max_sustained_wind"].values * MS_TO_KN
     cp = _estimate_pressure(np.full(vmax_kn.shape, np.nan), ds["lat"].values, lon, vmax_kn)
     return ds.assign(central_pressure=(ds["central_pressure"].dims, cp))
@@ -409,6 +412,16 @@ def generate_speed_per_storm(
 
     # --- Compute wind speed ---
     da_speed = np.sqrt(da.isel(dir=0)**2 + da.isel(dir=1)**2)
+
+    # --- Time step (hours) per track point, used to weight exposure hours ---
+    # The track's own time_step (as the IBTrACS stage 1 does), so non-hourly tracks are not miscounted.
+    if "time_step" in event:
+        time_step = event["time_step"].values.astype("float32")
+    else:
+        dt = np.diff(times.values) / np.timedelta64(1, "h")
+        time_step = np.append(dt, dt[-1]).astype("float32")
+    da_speed = da_speed.assign_coords(time_step=("time", time_step))
+
     da_speed.attrs.update({
         "description": f"Storm {storm_name} wind speed",
         "units": "m/s",
@@ -437,19 +450,23 @@ def compute_yearly_exposure_per_storm(
     """
     Compute per-storm, per-year exposure hours at the pixel level.
 
-    Exposure is defined as the number of timesteps where wind speed
-    is >= wind_threshold. Each timestep is assumed to represent 1 hour.
+    Exposure hours are the sum of the track's time steps (hours, the
+    `time_step` coordinate set by generate_speed_per_storm) where wind
+    speed is > wind_threshold. Until 2026-11-20 each timestep counted as
+    1 hour; TC-risk inputs are hourly, so results for them are unchanged.
 
     Longitude is normalized (-180..180) at the very end.
     """
 
     if "time" not in storm_da.coords:
         raise ValueError(f"Storm {storm_da.name} missing 'time' coordinate")
+    if "time_step" not in storm_da.coords:
+        raise ValueError(f"Storm {storm_da.name} missing 'time_step' coordinate (hours per timestep)")
 
     # --------------------------------------------------------
-    # 1. Threshold → exposure mask (1 hour per timestep)
+    # 1. Threshold → exposure hours (each timestep weighted by its duration)
     # --------------------------------------------------------
-    exposure = xr.where(storm_da > wind_threshold, 1.0, 0.0)
+    exposure = xr.where(storm_da > wind_threshold, storm_da["time_step"], 0.0)
 
     # --------------------------------------------------------
     # 2. Group by year
@@ -492,9 +509,8 @@ def compute_yearly_exposure_per_storm(
             f"where wind speed > {wind_threshold} m/s"
         ),
         "definition": (
-            "Exposure hours are computed as the number of timesteps "
-            "with wind speed above the threshold. Each timestep "
-            "is assumed to represent one hour."
+            "Exposure hours are the sum of timestep durations "
+            "(track time_step, hours) with wind speed above the threshold."
         ),
         "units": "hours",
         "aggregation": "yearly",
