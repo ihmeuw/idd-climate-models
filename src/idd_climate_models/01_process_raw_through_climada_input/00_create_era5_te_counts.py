@@ -28,8 +28,9 @@ seven basins (GL rows in the source are ignored).
     output tag, so tables from different counts files never share a name.
 IBTrACS series for --scale (--ibtracs):
   gcm_files   ibtracs_count pooled (max) over every CMIP6 historical basin_counts file, missing basin-years 0: exactly
-              the series the GCM factors were fitted to (notebook cell 1). Covers 1965-2014 only. These files still
-              use the old boxes (70W, 180), so they do not match the basins of an americas_fix counts file.
+              the series the GCM factors were fitted to (notebook cell 1). Covers 1965-2014 only. The CMIP6 files
+              read carry the same suffix as the TE counts file (americas_fix -> *_basin_counts_americas_fix.csv),
+              so both use the same basin rule; the script stops if any CMIP6 historical folder lacks that file.
   te_file     the ibtracs_count column of the ERA5 basin_counts file (same matching; a basin-year with no TE storms
               has no row, so its IBTrACS count is lost)
   all_agency  storm_counts/era5/ibtracs_all_agency_counts_by_year_1950_2025.csv (the counts models 1-2 were fed)
@@ -55,8 +56,8 @@ import pandas as pd
 TE_DIR = Path("/mnt/team/rapidresponse/pub/tropical-storms/tempestextremes/outputs/era5/era5/r1i1p1f1/"
               "historical/degree_0.25")
 DEFAULT_COUNTS_FILE = TE_DIR / "basin_counts" / "era5_r1i1p1f1_historical_basin_counts_americas_fix.csv"
-GCM_COUNTS_GLOB = ("/mnt/team/rapidresponse/pub/tropical-storms/tempestextremes/outputs/cmip6/"
-                   "*/*/historical/basin_counts/*_historical_basin_counts.csv")
+GCM_COUNTS_DIR_GLOB = ("/mnt/team/rapidresponse/pub/tropical-storms/tempestextremes/outputs/cmip6/"
+                       "*/*/historical/basin_counts")
 ALL_AGENCY_IBTRACS = Path("/mnt/team/rapidresponse/pub/tropical-storms/storm_counts/era5/"
                           "ibtracs_all_agency_counts_by_year_1950_2025.csv")
 OUT_DIR = Path("/mnt/team/rapidresponse/pub/tropical-storms/storm_counts/era5")
@@ -78,13 +79,24 @@ def basin_year_table(long_df, value, years, basins=BASINS):
     return t.fillna(0)
 
 
-def gcm_ibtracs(years, basins):
+def gcm_ibtracs(years, basins, counts_suffix=""):
     """IBTrACS counts as the GCM notebook builds them (cell 1): ibtracs_count from every CMIP6 historical
-    basin_counts file, max per (year, basin), missing basin-years 0."""
+    basin_counts file, max per (year, basin), missing basin-years 0.
+
+    counts_suffix picks the CMIP6 files counted with the same basin rule as the TE counts file: "" -> the
+    original files (*_historical_basin_counts.csv, old 70W / 180 boxes), "americas_fix" ->
+    *_historical_basin_counts_americas_fix.csv. Every CMIP6 historical folder must have that file, so a
+    partial CMIP6 rerun is never pooled."""
     import glob
-    files = sorted(glob.glob(GCM_COUNTS_GLOB))
-    if not files:
-        raise SystemExit(f"no files match {GCM_COUNTS_GLOB}")
+    dirs = sorted(glob.glob(GCM_COUNTS_DIR_GLOB))
+    name_end = f"_historical_basin_counts{'_' + counts_suffix if counts_suffix else ''}.csv"
+    files = sorted(f for d in dirs for f in glob.glob(f"{d}/*{name_end}"))
+    if not dirs:
+        raise SystemExit(f"no folders match {GCM_COUNTS_DIR_GLOB}")
+    missing = [d for d in dirs if not glob.glob(f"{d}/*{name_end}")]
+    if missing:
+        raise SystemExit(f"{len(missing)} of {len(dirs)} CMIP6 historical basin_counts folders have no *{name_end} "
+                         f"yet (e.g. {missing[0]}); wait until every model's counts are rerun")
     ib = pd.concat([pd.read_csv(f, keep_default_na=False)[["year", "basin", "ibtracs_count"]] for f in files])
     ib = ib.groupby(["year", "basin"])["ibtracs_count"].max().reset_index()
     print(f"IBTrACS pooled from {len(files)} CMIP6 historical files, years {ib.year.min()}-{ib.year.max()}")
@@ -137,10 +149,8 @@ def main():
         floored = raw8.clip(lower=args.clip)
         floored["GL"] = raw8["GL"].clip(lower=args.gl_clip)
         if args.ibtracs == "gcm_files":
-            if counts_suffix:
-                print(f"WARNING: gcm_files IBTrACS counts use the old basin boxes (70W, 180); the TE counts file "
-                      f"({args.counts_file.name}) does not, so factors mix basin definitions")
-            obs, (i0, i1) = gcm_ibtracs(years, b8)
+            # CMIP6 files with the same suffix as the TE counts file, so both use the same basin rule
+            obs, (i0, i1) = gcm_ibtracs(years, b8, counts_suffix)
             if r0 < i0 or r1 > i1:
                 raise SystemExit(f"gcm_files IBTrACS covers {i0}-{i1}; reference years {r0}-{r1} fall outside")
         elif args.ibtracs == "te_file":
