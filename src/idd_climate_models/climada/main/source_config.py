@@ -13,6 +13,11 @@ generators in ../prep) reads its inputs and output roots from here.
          ERA5_CLIMADA_INPUT_ROOT overrides the input folder.
          ERA5_VARIANT=deg0p25 runs the 0.25 degree tc_risk tracks instead: output roots stage1_v3_era5_deg0p25, ...,
          draws 1-100 as ERA5/deg0p25 in storm_draw_table_era5_deg0p25.csv (same relative-risk samples per draw).
+         ERA5_VARIANT=deg1p0_te runs the 1.0 degree tracks made with ERA5's own TempestExtremes yearly storm counts
+         (instead of IBTrACS counts): output roots stage1_v3_era5_te, ..., same draw table as deg1p0.
+         ERA5_VARIANT=deg0p25_te: 0.25 degree tracks with those counts, output roots stage1_v3_era5_te_deg0p25, ...
+         ERA5_VARIANT=deg1p0_te_scaled: 1.0 degree tracks with the TempestExtremes counts scaled to IBTrACS per basin
+         (the GCM method, 00_create_era5_te_counts.py --scale): output roots stage1_v3_era5_te_scaled, ...
 
 Launch a stage for ERA5 with:  CLIMADA_SOURCE=era5 python 0X_..._launcher.py
 """
@@ -37,6 +42,12 @@ if IS_ERA5:
     _ERA5_VARIANTS = {  # variant: (tc_risk run folder in scratch, output suffix, storm draw table)
         "deg1p0": ("era5_tc_risk_run_ibtracs_all", "_era5", "storm_draw_table_era5.csv"),
         "deg0p25": ("era5_tc_risk_run_ibtracs_all_deg0p25", "_era5_deg0p25", "storm_draw_table_era5_deg0p25.csv"),
+        # 1.0 degree tracks with ERA5's own TempestExtremes yearly counts (tc_risk variant folder is still deg1p0)
+        "deg1p0_te": ("era5_tc_risk_run_te", "_era5_te", "storm_draw_table_era5.csv"),
+        # 0.25 degree tracks with the same TempestExtremes yearly counts (tc_risk variant folder deg0p25)
+        "deg0p25_te": ("era5_tc_risk_run_te_deg0p25", "_era5_te_deg0p25", "storm_draw_table_era5_deg0p25.csv"),
+        # 1.0 degree tracks with TempestExtremes counts scaled to IBTrACS per basin, as the GCM counts are
+        "deg1p0_te_scaled": ("era5_tc_risk_run_te_scaled", "_era5_te_scaled", "storm_draw_table_era5.csv"),
     }
     if ERA5_VARIANT not in _ERA5_VARIANTS:
         raise ValueError(f"ERA5_VARIANT must be one of {sorted(_ERA5_VARIANTS)}, got {ERA5_VARIANT!r}")

@@ -156,7 +156,7 @@ if IS_ERA5:
     # ERA5: 5-year periods 1950-2025 with a constant IBTrACS count per basin (00_create_era5_storm_counts.py),
     # limited to the resolutions in the run
     time_bins_path = rfc.ERA5_TIME_BINS_DF_PATH
-    time_bins_df = pd.read_csv(time_bins_path)
+    time_bins_df = pd.read_csv(time_bins_path, keep_default_na=False)  # basin 'NA' (North Atlantic) stays a string
     time_bins_df = time_bins_df[time_bins_df['variant'].isin(rfc.ERA5_RUN_VARIANTS)]
     print(f"ERA5 time bins from {time_bins_path} (variants {rfc.ERA5_RUN_VARIANTS})")
 else:

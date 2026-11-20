@@ -84,7 +84,13 @@ def main():
     ap.add_argument("--variant", default="deg1p0")
     ap.add_argument("--counts", default=str(COUNTS), help="wide one-year count table")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--first_year", type=int, default=FIRST_YEAR,
+                    help="only 5-year periods starting in or after this year (must start a period, e.g. 1970)")
+    ap.add_argument("--last_year", type=int, default=LAST_YEAR)
     args = ap.parse_args()
+    run_periods = [(y0, y1) for y0, y1 in periods() if y0 >= args.first_year and y1 <= args.last_year]
+    if not run_periods or run_periods[0][0] != args.first_year:
+        raise SystemExit(f"--first_year {args.first_year} does not start a 5-year period {periods()[:3]}...")
     run_root = Path(args.run_root)
     out_root = Path(args.out_root) if args.out_root else run_root / "climada_5yr" / "input"
     in_base = run_root / "climada" / "input" / "era5" / MODEL / args.variant / SCENARIO
@@ -93,7 +99,7 @@ def main():
     wide = pd.read_csv(args.counts, keep_default_na=False)
     wide = wide[wide["variant"] == args.variant].set_index("start_year")
     jobs, assignments, task_id = [], [], 1
-    for y0, y1 in periods():
+    for y0, y1 in run_periods:
         for basin in BASINS:
             expected = {y: int(wide.loc[y, f"{basin}_int"]) for y in range(y0, y1 + 1)}
             if sum(expected.values()) == 0:

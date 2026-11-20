@@ -7,6 +7,8 @@
 # staged inputs were deleted is restaged only if it still has work).
 # Usage: RUN_ROOT=<scratch folder> ERA5_VARIANT=deg0p25 COUNTS_LONG=<1yr long count table> sbatch run_era5_chunked.sbatch
 #   optional CHUNKS="1950-1964 1965-1979 ..." (default 15-year chunks 1950-2025)
+#   optional FIRST_YEAR=1970: combine only 5-year periods from this year (count table starts there)
+# Exits non-zero if the combine step fails, so a dependent CLIMADA chain (afterok) does not start.
 #SBATCH -J era5_chunked
 #SBATCH -p long.q
 #SBATCH -A proj_rapidresponse
@@ -64,5 +66,7 @@ done
 
 echo; echo "===== combine one-year files into 5-year CLIMADA inputs ($(date))"
 $ORCH_PY $SCRIPT_DIR/07_combine_era5_yearly_to_5yr.py --run_root "$RUN_ROOT" --variant "$ERA5_VARIANT" \
-  --counts "$COUNTS_WIDE" --workers 8 2>&1 | grep -v getfattr
-echo "ERA5 chunked run finished $(date) (combine exit ${PIPESTATUS[0]})"
+  --counts "$COUNTS_WIDE" --workers 8 ${FIRST_YEAR:+--first_year $FIRST_YEAR} 2>&1 | grep -v getfattr
+rc=${PIPESTATUS[0]}
+echo "ERA5 chunked run finished $(date) (combine exit $rc)"
+exit $rc

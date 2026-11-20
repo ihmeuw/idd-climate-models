@@ -14,4 +14,9 @@ D=/mnt/share/homes/mfiking/github_repos/idd-climate-models/src/idd_climate_model
 PY=/mnt/share/code/mfiking/miniconda3/envs/climada_env/bin/python
 export PYTHONUNBUFFERED=1
 echo "combine on $(hostname) $(date); run root ${RUN_ROOT:?set RUN_ROOT}"
-$PY $D/07_combine_era5_yearly_to_5yr.py --run_root "$RUN_ROOT" --workers 8
+# Optional: COUNTS=<wide one-year count table> (default all-agency IBTrACS), FIRST_YEAR / LAST_YEAR (5-year periods inside)
+EXTRA=()
+[ -n "${COUNTS:-}" ] && EXTRA+=(--counts "$COUNTS")
+[ -n "${FIRST_YEAR:-}" ] && EXTRA+=(--first_year "$FIRST_YEAR")
+[ -n "${LAST_YEAR:-}" ] && EXTRA+=(--last_year "$LAST_YEAR")
+$PY $D/07_combine_era5_yearly_to_5yr.py --run_root "$RUN_ROOT" --workers 8 ${EXTRA[@]+"${EXTRA[@]}"}
