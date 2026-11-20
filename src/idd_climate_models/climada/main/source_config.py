@@ -18,6 +18,8 @@ generators in ../prep) reads its inputs and output roots from here.
          ERA5_VARIANT=deg0p25_te: 0.25 degree tracks with those counts, output roots stage1_v3_era5_te_deg0p25, ...
          ERA5_VARIANT=deg1p0_te_scaled: 1.0 degree tracks with the TempestExtremes counts scaled to IBTrACS per basin
          (the GCM method, 00_create_era5_te_counts.py --scale): output roots stage1_v3_era5_te_scaled, ...
+         ERA5_VARIANT=deg1p0_fix: model 1 (deg1p0 tracks and draw table) rerun with the 2026-11-20 fixes
+         (RR table in m/s, pressure fit on -180..180 longitude): output roots stage1_v3_era5_fix, ...
 
 Launch a stage for ERA5 with:  CLIMADA_SOURCE=era5 python 0X_..._launcher.py
 """
@@ -48,6 +50,9 @@ if IS_ERA5:
         "deg0p25_te": ("era5_tc_risk_run_te_deg0p25", "_era5_te_deg0p25", "storm_draw_table_era5_deg0p25.csv"),
         # 1.0 degree tracks with TempestExtremes counts scaled to IBTrACS per basin, as the GCM counts are
         "deg1p0_te_scaled": ("era5_tc_risk_run_te_scaled", "_era5_te_scaled", "storm_draw_table_era5.csv"),
+        # Model 1 rerun with the 2026-11-20 fixes (RR table in m/s, pressure fit on -180..180 longitude,
+        # time-step exposure hours): same tc_risk tracks and draw table as deg1p0, new output roots
+        "deg1p0_fix": ("era5_tc_risk_run_ibtracs_all", "_era5_fix", "storm_draw_table_era5.csv"),
     }
     if ERA5_VARIANT not in _ERA5_VARIANTS:
         raise ValueError(f"ERA5_VARIANT must be one of {sorted(_ERA5_VARIANTS)}, got {ERA5_VARIANT!r}")

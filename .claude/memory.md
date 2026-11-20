@@ -1376,3 +1376,20 @@ C. Docs only: add_tc_params central_pressure legacy (0..360 lon, unused); input 
 D. Robustness: main stage 1 exposure hours should use time_step.
 F. Separate design change (after A): wind threshold >17 m/s (intensity_thres=17.0 + shared constant) in both stage 1 pipelines.
 E. Follow-ups: IBTrACS deaths file rebuild with tc_risk basins; EP near-coast formation test; refresh explainer page + team doc after reruns.
+
+## 2026-11-20 — A1, A2, C, D edited (uncommitted, user to review)
+- A1: knots_to_ms removed; windspeed column used as m/s in climada/main/02_relative_risk_main.py (CRLF kept, 790 lines all CRLF) and climada/ibtracs/02_relative_risk_main.py. User confirmed RR tables are m/s.
+- A2: estimate_central_pressure_with_climada uses lon as stored (-180..180); docstring; stage1_run_config string now "(lat, lon in -180..180, v_max in kn)" -> resume treats old draws as different config (refused without --overwrite_okay). tests/test_climada_stage1_central_pressure.py updated (new test_lon_used_as_stored_minus180_180).
+- C: add_tc_params module + add_parameters_to_dataset docstrings document legacy central_pressure/rmw/roci; tc_risk_functions comments on "kn" label and legacy central_pressure.
+- D: main stage 1 generate_speed_per_storm attaches time_step coord (like IBTrACS); compute_yearly_exposure_per_storm sums time_step (raises if missing). Smoke test 1h/3h ok; 29 unit tests pass (unittest; no pytest in climada_env).
+- Stale: compare_central_pressure_to_pipeline.py assumes stage1 == add_tc_params on 0..360 (now differs 12.7 hPa west) -> update or remove.
+- User message cut off: "then we can make a separat..." (likely separate commit/branch for F threshold).
+- compare_central_pressure_to_pipeline.py kept (not called anywhere); docstring marks it LEGACY and explains the expected 12.7 hPa western-hemisphere difference since the lon fix.
+- 2026-11-20: bedalton's CMIP6 basin_counts rerun (americas_fix rule, both columns) is underway (agenda A3 CMIP6).
+
+## 2026-11-20 evening — model 1 fix rerun prep
+- Commit 518cc62 = A1 (RR m/s), A2 (lon -180..180), D (time_step exposure hours), C docs, compare script legacy docs.
+- source_config: ERA5_VARIANT=deg1p0_fix -> input era5_tc_risk_run_ibtracs_all, outputs *_era5_fix (stage1_v3_era5_fix etc., none exist yet), draw table storm_draw_table_era5.csv.
+- Preview running (bg bl52bdhe1): scratchpad/basincheck/lon_preview.py 64 workers -> lon_preview.csv/.log; EP/NA/SP, draws 0-9, 1980-2025, fixed vs old lon; projected new ratio = old 4B ratio (EP 11.0, NA 2.9) x pop factor. SP smoke test (1 file 2015-19): median min cp 991 vs 980, pop exposed ~halved.
+- Run log doc (Claude Docs): https://claude.ai/artifact/9nCm1ysiQ5M9EjvDXfyPSd (doc id 4718d35b-a311-4ea6-a7ec-fe791982ac46, body node 6a87e114-c0b6, Status enum fec9b37f-df1e). Sections: how to use, registry (8 runs), known issues, planned runs, change log.
+- IBTrACS rerun: only stage 2+ needed (A1); stage 1 unchanged (observed pressures/lon; already time_step). User wants old run archived; /mnt/team is create-only for me -> USER runs the mv. Leave bedalton's ibtracs_stage3_admin0_admin1_consolidated and ibtracs_stage4b_pafs_admin0_with_deaths_PSH in place.
