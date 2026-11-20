@@ -914,3 +914,465 @@ RESUME PROMPT: "Continue idd-climate-models: check ERA5 1.0 CLIMADA chain 205308
 - Morning checks: each log for 'completed with status D'; any FATAL -> rerun that launcher (skips done on disk). stage 3 admin0 failures -> `CLIMADA_SOURCE=era5 python 03_admin_level_paf_launcher.py --admin_level 0` from climada/main.
 - Then: by-country ERA5 1.0 vs IBTrACS all-agency (main) + official comparison; fill bcreiner message.
 - Resume prompt: "Continue idd-climate-models: check ERA5 1.0 overnight jobs (2131064 guard 2702719, s3 admin1 2702717, 4A chain 2702718, 4B split 2743211) and 0.25 tc_risk 2129851; see .claude/memory.md 21:55 entry."
+
+### 09:40 2026-11-06 — ERA5 1.0 CLIMADA COMPLETE
+- stage 3 admin0 wf 649427 D (04:05); admin1 wf 649997 D (22:55); 4A wf 649996 D (01:51); 4B admin0 wf 650087 D (6984 groups, ~05:18), 4B admin1 wf 650086 D (4250 groups, ~02:56). 8 OOM + 4 TIMEOUT attempts all retried OK. Guard/split jobs worked.
+- ERA5 0.25 tc_risk chunked 2129851 COMPLETED 19:57 11-05, combine exit 0: 11100 written; task assignments /mnt/share/scratch/users/mfiking/era5_tc_risk_run_ibtracs_all_deg0p25/climada_5yr/input/era5/level_4_task_assignments.csv (1110 tasks).
+- Next: by-country ERA5 1.0 vs IBTrACS (all-agency main, official secondary) -> bcreiner message; set up 0.25 CLIMADA (suffix, draw rows, input root).
+
+### 10:50 2026-11-06 — ERA5 0.25 CLIMADA stage 1 launched (5 TB cap)
+- Commit: source_config ERA5_VARIANT=deg0p25 -> input scratch era5_tc_risk_run_ibtracs_all_deg0p25/climada_5yr/input/era5, suffix _era5_deg0p25, draw table /mnt/team/.../storm_draw_table_era5_deg0p25.csv (created; same samples as deg1p0). Stage 1 launcher --max_concurrent.
+- Stage 1: Slurm 2928981, wf 650234, log scratch era5p25_stage1_2928981.log. 2220 tasks, 56G, 240 min, cap 91 (~5 TB). Est ~17-18 h.
+- User: memory cap 5 TB "until more space is freed"; raise with `jobmon workflow concurrency -w 650234 -m <n>` (n = TB*1024/56).
+- 1.0 stage 1 stats: peak RSS median 26G, p99 45G, max 54G; runtime median 0.5h, max 3.3h; 1580 task-h.
+- Later stages for 0.25 not launched (each needs a cap: e.g. stage 3 tasks 25-102G).
+- 10:25 ERA5 1.0 vs IBTrACS yearly/country correlation analysis: script /mnt/share/scratch/users/mfiking/era5_vs_ibtracs/compare_era5_ibtracs.py, Slurm 2931658 -> yearly.csv, country.csv, correlations.csv (ERA5 = mean of 100 draws; SH = AU+SI+SP; PAF metric = sum PAF*pop; detrended + yearly-change correlations to remove population-growth trend).
+
+### 11:45 2026-11-06 — ERA5 1.0 vs IBTrACS results (scratch era5_vs_ibtracs/: yearly.csv, country.csv, correlations.csv, country_comparison.csv)
+- Global vs all-agency: ERA5 exposure 2.49x (yearly ratio median 2.54, p10-p90 1.8-4.0); PAF attrib pop 2.6-2.7x (tracks exposure). Landfalling storms 1.43x, storm-country hits 2.2x, mean max wind 1.07x.
+- Yearly correlation: raw r 0.70 (population trend); log detrended 0.31 full / 0.15 1980-2025; yearly change ~0.2. Landfalling-storm counts r ~0.6-0.67 detrended. vs official weaker (pre-1980 gaps).
+- Across countries 1980-2025: Pearson 0.92, Spearman 0.78, log 0.67. 50 ERA5-only countries, 1 IBTrACS-only (Germany 19M, one year).
+- Country ratios: India 1.12, Japan 1.18, Madagascar 1.24, Taiwan 1.35, Bangladesh 1.41, US 1.95, China 2.98, Philippines 2.88, Vietnam 4.3, Mexico 7.4, Haiti 7.4, Myanmar 7.2, Thailand 28, Indonesia 66 -> low-latitude/inland overexposure in ERA5.
+- Bug note: IBTrACS stage 3 year column is a string (by design of rewrite) -> cast when merging.
+- 12:00 Year-by-year cross-country analysis (era5_vs_ibtracs/year_comparison.py -> year_comparison.csv): vs all-agency, per-year agreement flat 1950-2025 (Spearman ~0.5, log r 0.42-0.64, top-5 overlap 60-80%), no time trend; slightly better in years with more countries hit (rho 0.30). Ratio ~2.5x in 62/76 years; 2020s higher (2020 4.1, 2021 4.8). ERA5 top country = China every year (draw mean). vs official: 1970s official ~US-only (ratio 30-160x), official 2025 incomplete (ratio 79, 14 countries). Suggested next: where IBTrACS falls within ERA5's 100-draw spread per year.
+- 12:30 Draw-spread (PIT) test done (era5_vs_ibtracs/draw_spread_test.py -> pit_yearly.csv, pit_summary.csv; ONI in oni.data). vs all-agency 1980-2025:
+  raw: IBTrACS below all 100 ERA5 draws in 91% of years globally (2.5x excess). Scaled: global exposure mean PIT 0.51 but only 67% in central 90 (11% below all, 7% above) -> ERA5 spread too narrow. SH well calibrated (91%, KS p 0.66); WP ok (74%, p 0.10); NA/EP poor (43-52%).
+  ENSO: global scaled PIT vs ONI rho +0.30 (p .04; official +0.37 p .01): El Nino PIT 0.65, La Nina 0.29 -> ERA5 misses ENSO effect on landfall/tracks (counts are fixed). WP + (official 0.46), NA - (-0.29), US -0.34..-0.38 (p .02).
+  PAF scaled worse: 0% below all, 22-30% above all draws in every basin (open question).
+  2020s mean PIT 0.20 (ERA5 high). Countries calibrated: Bangladesh (raw too), Taiwan, China (scaled), Japan, India, S Korea; poor: Mexico, Cuba, DR, Philippines, US, UK.
+  User: "we will review all tests at the end".
+
+### 2026-11-06 20:00 — ERA5 0.25 stage 1 progress check
+- wf 650234 (Slurm 2928981, started 10:19): 1,322 / 2,220 tasks COMPLETED, 91 running (cap 91 = ~5 TB), 0 timeouts/OOM/failures.
+- Steady ~135-140 tasks/h -> ~900 left -> done ~02:30 Nov 7 (total ~16 h). One transient jobmon 500 (DNS) at 16:39, harmless.
+- Next: when stage 1 is done, launch stage 2 then 3/4A (memory-based caps), only after the user confirms.
+
+### 2026-11-06 20:15 — ERA5 vs IBTrACS: yearly ratio summary (1980-2025, from yearly.csv)
+- Read yearly.csv with keep_default_na=False or the NA basin becomes NaN.
+- GLOBAL all-agency ratio ERA5/IB: exposure 2.48 total (yearly median 2.52, p10-p90 1.8-4.0, 80% of years within +-50% of median, no trend rho +0.09);
+  cvd PAF 2.67 (2.71), resp 2.57 (2.61); landfalling storms 1.42 (1.28-1.62, 100% within +-50%).
+  Decade medians of exposure ratio: 2.48 / 2.28 / 2.64 / 2.30 / 3.56 (2020s high). Official: 2.37, trend down (rho -0.41).
+- By basin, exposure total (median, p10-p90): WP 2.53 (2.52, 1.7-3.8, stable, 83%); NA 2.90 (3.36, 1.5-19); EP 11.0 (19.8, 4.9-93);
+  SH 6.0 (7.6, 3.3-22); NI 1.32 (1.82, 0.5-6.9). Only GLOBAL and WP give a usable constant ratio.
+
+### 2026-11-06 ~20:40 — THE BIG QUESTION (user's framing): does ERA5 correlate with truth (IBTrACS) so it can estimate
+storm activity pre-IBTrACS? If not, it rules out some counterfactuals. Some GCMs' counts correlate negatively with IBTrACS.
+- Our ERA5 CLIMADA run used IBTrACS yearly counts as input -> count/landfall-count agreement is partly circular.
+- ERA5's own frequency signal (from 11-04 notes): TempestExtremes counts vs official IBTrACS 1980-2023 r NA .75 WP .70
+  SP .65 NI .55 EP .46 SI .44 AU .29 (global .80 for 1970-2023); tc_risk seed rate NA .63 EP .63 AU .43 NI .33 SP .12 SI -.16 WP -.14.
+- Tracks given count (landfall share = landfalling storms / imposed count), 1980-2025 detrended r: GLOBAL .12, NA .37,
+  EP .45, SH .35, WP .19, NI -.07. Exposure per storm (log, detrended): GLOBAL .22, NA .24, SH .22, others ~0.
+- ERA5 starts 1940 -> only ~10 years before 1950. Further back needs 20CRv3/ERA-20C.
+- Caveat for GCMs: coupled historical runs are not in phase with real weather; yearly r ~0 expected even for a good model.
+- Proposed next: "ERA5-only" exposure = existing draws rescaled by TE count / IBTrACS count per basin-year (no rerun).
+
+### 2026-11-06 ~21:00 — Framing agreed: answer note's 3 parts with current ERA5 1.0 (IBTrACS counts), then TE-count run
+- Current run cannot test counts (imposed) and cannot run pre-IBTrACS (needs IBTrACS counts as input).
+- Plan proposed: (1) rescale existing ERA5 1.0 draws by TE count / IBTrACS count (approximation, ~1 h) ; (2) if promising,
+  full rerun tc_risk with TE counts (GCM-pipeline style, 5-yr bins) -> CLIMADA, new output suffix. TE ERA5 tracks/counts exist 1970-2025 only.
+
+### 2026-11-06 ~21:15 — TE 1950-1969 status
+- Download (Slurm 874307, wf 648389) COMPLETED 2026-11-05 04:54: 260/260 files in team raw/era5 (mslp 40, gh 40, u10 80, v10 80, z 20),
+  sizes match 1970s files. TempestExtremes itself NOT run for 1950-1969: detected_nodes/stitched_nodes/basin_counts start 1970
+  (outputs dated 2026-06-11).
+
+### 2026-11-06 ~21:45 — ERA5 1.0 with TempestExtremes counts (TE run) SETUP
+- User chose: yearly TE counts, raw (no IBTrACS scaling), 1970-2025 now, 1950-1969 next week (after TE is run for those years),
+  normal memory configs, run concurrently with 0.25 (cluster quiet).
+- New: 01_process.../00_create_era5_te_counts.py -> storm_counts/era5/era5_te_time_bins{,_wide}_1yr_1970_2025.csv (written;
+  SP 1984 missing -> 0; zero NA 1974/77/83, NI 1986, SP 1980/84).
+- 07_combine: --first_year/--last_year; run_era5_combine_5yr.sbatch: COUNTS, FIRST_YEAR, LAST_YEAR env.
+- source_config: ERA5_VARIANT=deg1p0_te -> root scratch era5_tc_risk_run_te, outputs *_era5_te, draw table storm_draw_table_era5.csv.
+- tc_risk dry run Slurm 3767796 (OUTPUT_ROOT=/mnt/share/scratch/users/mfiking/era5_tc_risk_run_te, ERA5_TIME_BINS=te 1yr table,
+  DRAWS_PER_BATCH=50, START_YEAR=1970 END_YEAR=2025). Next: real run, combine (COUNTS=te wide, FIRST_YEAR=1970), CLIMADA chain.
+- Uncommitted code changes (commit after the run starts).
+
+### 2026-11-06 ~22:10 — ERA5 TE run LAUNCHED (1970-2025)
+- Fixed 00_orchestrator.py: ERA5 time-bins read with keep_default_na=False (NA basin zero-count years were not skipped).
+  Second dry run: 6 zero basin-years skipped, 772 L4 tasks, 1220 jobmon tasks.
+- tc_risk: Slurm 3767935 (log /mnt/share/scratch/users/mfiking/era5_tc_risk_orchestrator_3767935.log), root /mnt/share/scratch/users/mfiking/era5_tc_risk_run_te
+- combine: Slurm 3767936 (afterok), COUNTS=te wide 1970_2025, FIRST_YEAR=1970, log era5_combine_5yr_3767936.log
+- CLIMADA chain: Slurm 3767953 (afterok combine), CLIMADA_SOURCE=era5 ERA5_VARIANT=deg1p0_te STAGE1_ARGS="--memory_gb 60",
+  log /mnt/share/scratch/users/mfiking/climada_chain_3767953.log. Resume: FROM_STEP=<n> + same env.
+- Code changes uncommitted (00_create_era5_te_counts.py, 07 combine years, combine sbatch, source_config deg1p0_te, orchestrator NA fix).
+- Next week: run TE for 1950-1969 (TE code not in this repo), then counts table 1950_2025, tc_risk START_YEAR=1950 END_YEAR=1969,
+  combine FIRST_YEAR=1950 (task list file will differ -> regenerate in scratch), CLIMADA for the new periods.
+
+### 2026-11-06 ~22:40 — User: cap total memory ~45 TB across workflows
+- 0.25 stage 1 wf 650234 concurrency 91 -> 400 (x56G = 22.4 TB). 672 queued + 90 running at the time.
+- run_climada_chain.sbatch: new STAGE3_ARGS / STAGE4B_ARGS env (appended to both stage 3 / both 4B steps).
+- TE CLIMADA chain resubmitted: 3767953 cancelled (was pending) -> Slurm 3771115 (afterok combine 3767936),
+  STAGE1_ARGS="--memory_gb 60 --max_concurrent 375" (22.5 TB), STAGE3_ARGS="--max_concurrent 440" (<=45 TB at 102G),
+  STAGE4B_ARGS="--max_concurrent 600" (<=42 TB at 70G). Log /mnt/share/scratch/users/mfiking/climada_chain_3771115.log
+- Guard Slurm 3771139 (/mnt/share/scratch/users/mfiking/era5_te_raise_stage1_cap.sbatch): when 2928981 ends, raises TE stage 1 wf to 750 (45 TB).
+- tc_risk TE (3767935, 772 x 12G = 9.3 TB reserved) finishes before TE CLIMADA starts.
+
+### 2026-11-06 21:15 — ETA table given to user (real clock; earlier "~22:xx" stamps in this file were estimates, actual ~20:55-21:10)
+- TE tc_risk wf 650503 started 20:55: 523/772 done, 249 running at 21:14 -> done ~21:45; combine ~22:00.
+- 0.25 stage 1: 1470 done, 400 running, 350 queued -> done ~1-3 am Sat Nov 7.
+- ERA5 1.0 stage durations (reference): S1 4.7 h (no cap, peak ~1050), S2 1 h, S3 admin0 20.7 h (cap 300->600, long tail),
+  S3 admin1 ~5-6 h (parallel), 4A 5.9 h, 4B admin0 3.5 h, 4B admin1 1.1 h (cap 2500, parallel).
+- TE chain sequential estimate: S1 done ~4-6 am Sat, S2 ~7 am, S3a0 Sat eve-Sun 1 am, S3a1 Sun early, 4A Sun late morning,
+  4B Sun afternoon-evening. Offered parallel split (4A alongside S3; S3/4B admin levels in parallel) to finish ~Sun morning.
+
+### 2026-11-06 ~21:30 — Overnight auto-launch set up (user leaving for the night)
+- Memory split: 45 TB total, each chain ~22.5 TB: stage 1 375x60G (TE) / 400x56G (0.25); stage 3 220 (<=102G); 4B 320 (<=70G);
+  stages 2/4A defaults (small).
+- Cancelled old TE chain 3771115 (pending) + raise-cap guard 3771139. New TE chain: Slurm 3772845 (afterok combine 3767936),
+  log /mnt/share/scratch/users/mfiking/climada_chain_3772845.log.
+- 0.25 guard: Slurm 3772846 (/mnt/share/scratch/users/mfiking/era5p25_launch_chain.sbatch, log era5p25_launch_chain_3772846.log):
+  waits for 2928981; status D -> chain FROM_STEP=1 else FROM_STEP=0; ERA5_VARIANT=deg0p25; prints new chain id.
+- Pipeline: tc_risk 3767935 -> combine 3767936 (afterok) -> TE chain 3772845 (afterok). If combine finds missing draws it
+  exits 1 and the chain stays pending (DependencyNeverSatisfied) -> check combine log, rerun tc_risk with RESUME=1 START_LEVEL=4.
+- MORNING CHECK: grep "=====" climada_chain_3772845.log; cat era5p25_launch_chain_3772846.log; grep "=====" climada_chain_<0.25 id>.log;
+  squeue -u mfiking. A chain that stops prints "Resume with FROM_STEP=n" -> resubmit with same env.
+RESUME PROMPT: "Check overnight ERA5 runs: TE chain 3772845 and the 0.25 chain submitted by guard 3772846 (see .claude/memory.md 2026-11-06 21:30)."
+
+### 2026-11-07 12:05 — Morning check
+- TE: tc_risk wf 650503 D (22:21), combine 8400 written 0 problems (840 tasks), chain 3772845: S1 D 03:26 (wf 650508), S2 D 04:18,
+  S3 admin0 wf 650628 running since 04:18 (1568 tasks): 54,400 / ~77,200 PAF files (70%).
+- 0.25: S1 wf 650234 D at 00:21; guard launched chain 3803341 FROM_STEP=1: S2 D 01:25, S3 admin0 wf 650555 (2108 tasks)
+  running since 01:26: 77,566 / 104,800 files (74%).
+- Expected files = basin-years with storms x 100 draws x 2 causes (1.0: 524 x 200 = 104,800; TE 1970-2025: 386 x 200).
+- Failures retried OK: stage 2 105 OOM attempts, stage 1 7 TIMEOUTs. Stage 3 438 running (~26 TB reserved).
+- ETA: S3 admin0 both ~5-8 pm Sat; admin1 ~midnight-2 am; 4A ~6-8 am Sun; 4B done ~Sun afternoon. Offered: run 4A now in parallel.
+
+### 2026-11-07 ~12:30 — Stage 4 running in parallel with stage 3 (both ERA5 runs)
+- Scripts in scratch: era5_stop_chain_after_s3.sh <chain> (scancels chain at '===== step 3 done'),
+  era5_stage4_parallel.sh <variant> <label> (4A cap 600 -> if D, sbatch 4B admin0 cap 300 + admin1 cap 400 in parallel).
+- TE: stop-guard 3821434 (chain 3772845), stage4 job 3821435, 4A wf 650662 (700 groups/level), logs era5te_stage4_3821435.log,
+  era5te_4a_3821435.step.log, later era5te_4b_admin{0,1}_<id>.log.
+- 0.25: stop-guard 3821436 (chain 3803341), stage4 job 3821437, 4A wf 650663 (925 groups/level), logs era5p25_*.
+- If 4A fails: rerun era5_stage4_parallel.sh (4A workers resume). If chain stage 3 fails: chain stops itself; resume
+  with FROM_STEP=<n> and same env, but then ALSO resubmit a stop-guard (else chain would rerun 4A/4B).
+
+### 2026-11-07 ~12:15 — stage 3 caps raised 220 -> 330 (user OK; total was 31.2 TB requested)
+- admin0 wfs 650628 (TE) and 650555 (0.25) -> 330 via jobmon workflow concurrency.
+- Guard era5_raise_s3_admin1.sh (scratch) raises each chain's stage 3 admin1 wf to 330 when it starts (chains launch at 220).
+- admin1 raise guard: Slurm 3822716 (log /mnt/share/scratch/users/mfiking/era5_raise_s3a1_3822716.log).
+
+### 2026-11-07 19:10 — Evening check
+- 4A both D: TE wf 650662 (15:48), 0.25 wf 650663 (16:39). 4B admin1 both D: TE wf 650664 (16:49, 2277 groups), 0.25 wf 650666 (18:21, 4189 groups).
+- 4B admin0 running: TE Slurm 3829773 wf 650665 (3862 groups), 0.25 Slurm 3834235 wf 650667 (6976 groups); 4370/10838 done at 19:05.
+  Raised both 300 -> 1000 (~15 GB avg/group). 7 OOM attempts retried.
+- Stage 3 admin0 D: TE 17:55, 0.25 16:58. Admin1 running: TE wf 650669 (1568), 0.25 wf 650668 (2108); 2131/3676 done 19:05.
+- Raise guard 3822716 never fired (stage 3 wf id is only in climada_chain_step3_*.log, not the chain log); cancelled; raised
+  650669/650668 to 330 by hand. Stop-guards 3821434/3821436 still watching for 'step 3 done'.
+- Total requested 12.4 TB at 19:05 before raises; expect ~35-40 TB after.
+
+### 2026-11-07 19:15 — User checks in Sunday
+- In progress: stage 3 admin1 (TE wf 650669, 0.25 wf 650668; 60% at 19:10), 4B admin0 (TE wf 650665, 0.25 wf 650667; 42%). ETA ~10 pm-midnight.
+- Stop-guards 3821434 / 3821436 cancel chains 3772845 / 3803341 at 'step 3 done'.
+- Planned: (1) score TE run vs IBTrACS 1980-2025 with same tests (compare_era5_ibtracs.py etc. need era5 paths parameterized:
+  stage4b_v3_admin0_era5_te, stage3_v3_admin0_era5_te/storm_draw_*/ERA5/deg1p0/...), side by side with IBTrACS-count run;
+  (2) same for 0.25 (_era5_deg0p25, variant deg0p25); (3) TE 1950-1969 next week; (4) write-up for the note + bcreiner;
+  (5) GCM scoring discussion; (6) commit code changes, ERA5 1.0 handoff checks.
+SUNDAY CHECK: verify all 4 workflows D (4B admin0 logs era5te_4b_admin0_3829773.log, era5p25_4b_admin0_3834235.log; chain logs
+  'step 3 done'; stop-guard logs), empty-file checks, consolidated 4B files exist for _era5_te and _era5_deg0p25.
+RESUME PROMPT: "Sunday check-in on ERA5 TE and 0.25 CLIMADA runs; see .claude/memory.md 2026-11-07 19:15."
+
+### 2026-11-08 18:15 — Sunday check: ERA5 TE (1970-2025) and ERA5 0.25 CLIMADA COMPLETE
+- All D: stage 3 admin1 (chains cancelled by stop-guards at 'step 3 done' 20:16 / 20:37 Sat; their step-4 launchers never bound a workflow),
+  4B admin0 TE wf 650665 (20:58), 0.25 wf 650667 (23:07). Nothing in queue.
+- Consolidated 4B files exist for admin0/1 x era5_te/era5_deg0p25. pop_exposed per draw (sum): admin0 era5 74.3B (1950-2025),
+  deg0p25 73.0B (1950-2025), te 49.3B (1970-2025 only). Admin1 has no SP in any run (same as 1.0).
+- Stage 3 files: admin0 te 77,200 parquet + 1,200 .no_intersection (=6 zero basin-years x200), deg0p25 104,800 + 600 (=1.0).
+  admin1 .no_intersection te 14,200, deg0p25 19,000, 1.0 18,600 (normal for admin1). 4B empty files = 1 sentinel per group.
+
+### 2026-11-08 ~18:40 — Scoring TE + 0.25 runs; TE 1950-1969 request drafted
+- Models: 3 runs exist (1.0 IBTrACS-count = scored; 1.0 TE 1970-2025; 0.25 IBTrACS-count). 0.25 TE NOT run (decide after scoring).
+- era5_vs_ibtracs scripts parameterized by env ERA5_RUN (era5 | era5_te | era5_deg0p25); outputs in era5_vs_ibtracs/<run>/
+  (era5 stays in base folder). Backups of pre-change scripts in era5_vs_ibtracs/pre_run_param_backup/.
+- Scoring jobs: era5_te Slurm 4028631, era5_deg0p25 Slurm 4028632 (logs era5_vs_ibtracs/score_<run>_<id>.log; ALL_SCORING_DONE at end).
+- TE facts: ERA5 TE outputs are 0.25 only (bedalton, June 2026), 1970-2025; 0.25 TE inputs complete 1950-2025;
+  no 6-hourly 1.0 inputs (1.0 mslp monthly only). User chose: ask for 0.25 TE 1950-1969 only; message for team channel.
+
+### 2026-11-08 ~19:00 — 0.25 TE run LAUNCHED; three-way scoring DONE
+- 0.25 TE: counts era5_te_time_bins{,_wide}_1yr_1970_2025_deg0p25.csv (00_create_era5_te_counts.py --variant); thermo/env_wnd
+  1970-2025 HARD-LINKED from era5_tc_risk_run_ibtracs_all_deg0p25 into /mnt/share/scratch/users/mfiking/era5_tc_risk_run_te_deg0p25
+  (gen_thermo/env_wind skip existing). run_era5_chunked.sbatch: FIRST_YEAR passthrough + exits with combine rc.
+  source_config ERA5_VARIANT=deg0p25_te -> *_era5_te_deg0p25. Jobs: tc_risk chunked 4031239 (CHUNKS 1970-1979 1980-1994 1995-2009 2010-2025,
+  log era5_chunked_4031239.log), chain 4031240 (afterok; S1 800x56G, S3 330), stop guard 4031241, stage4 waiter 4031242
+  (era5_stage4_after_s1.sh -> era5_stage4_parallel.sh with CAP_4B_ADMIN0=1000 CAP_4B_ADMIN1=400, label era5tep25).
+- Scoring: era5_vs_ibtracs/three_way_summary.py -> three_way_summary_{by_group,overall}.csv (1980-2025, all-agency).
+  0.25 ~= 1.0 (IBTrACS counts) on everything. TE: storm-count r detr GL .40 NA .65 EP .59 WP .71 NI .45 SH .40; exposure log detr r
+  GL .21 (vs .15) NA .23 (vs .54) EP .06 WP .24 NI .22 SH .20; ratio GL 1.99 (NA 1.18); landfall r detr GL .23 (vs .62);
+  PIT scaled central90 .74 (vs .67), raw below all .52; ENSO rho .17 p .26; across-country r .93. n=46 -> r>~.29 needed for p<.05.
+
+### 2026-11-08 ~19:20 — Next deliverable
+- When the 0.25 TE run (chain 4031240 + stage4 waiter 4031242) is complete: score it
+  (sbatch ... ERA5_RUN=era5_te_deg0p25: compare_era5_ibtracs.py, country_comparison.py, year_comparison.py, draw_spread_test.py;
+  mapping already added), rerun three_way_summary.py (auto-adds the 4th model) and the year-to-year table
+  (year_to_year_three_models.csv; script was inline - redo with 4 models), then DRAFT a CONCISE message to bcreiner answering the
+  note (correlate with truth? run further back? counterfactuals ruled out? GCM point), INCLUDING the yearly-level answer.
+- Key framing so far: counts yes (TE all basins +.40-.71 yearly, no negatives); exposure/PAF yearly weak (TE global .21);
+  5-yr NA/WP exposure .69-.76; tc_risk seed counts fail WP/SI (like bad GCMs); 0.25 ~= 1.0; GCM coupled-run caveat.
+
+### 2026-11-08 20:20 — user checks Monday
+- 0.25 TE tc_risk chunk 1970-1979 nearly done (6704/6800 draws; markers are hidden .nc_draw_NNNN.complete files - use find).
+  Chunks ~1.5-2 h each -> tc_risk done ~2-4 am Mon; then CLIMADA chain 4031240 (S1 800x56G ~45 TB).
+RESUME PROMPT: "Monday check on ERA5 0.25 TE run (tc_risk 4031239, chain 4031240, stage4 waiter 4031242, stop guard 4031241);
+  when complete, score it and draft the bcreiner message (see .claude/memory.md 2026-11-08 19:20)."
+- 2026-11-09 ~05:45: bcreiner draft (3 models, yearly + 5-yr + long-run) at /mnt/share/scratch/users/mfiking/era5_vs_ibtracs/bcreiner_response_draft.md; update with model 4 when scored.
+
+- 2026-11-09 09:35: bcreiner message rewritten shorter (bcreiner_response_draft.md; long version kept as bcreiner_response_draft_v1_long.md). TE 1950-1969 request finalized by user.
+
+- 2026-11-09 18:37: TE 1950-1969 check. bedalton reran TE detection for ALL 1950-2025 (monthly files, 912) + restitched 1950-2025 (stitched_nodes 16:38, 5228 tracks); old outputs kept in *_old folders (basin_counts_old = what models 3-4 used). No new basin_counts yet. New 1970-2025 = 1.053x old tracks, every year differs, yearly r 0.98. Decision pending: 1950-69 only vs rerun models 3-4 with new full counts; ask bedalton what changed.
+
+### 2026-11-09 ~19:30 — bcreiner orientation doc read; model 5 (TE scaled) build started
+- bcreiner doc (/mnt/share/homes/mfiking/downloads/claude_md/Untitled): GCM counts ARE scaled to IBTrACS per (model,variant,basin),
+  factor = sum IBTrACS 1965-2014 / sum clipped TE (clip 1, GL 7), then BayesPoisson bins (notebooks/detect_time_bins.ipynb, bcreiner repo).
+  GCM factors 1-7x (NA 4.6-6.8). Earlier claim "GCMs use raw TE counts" was WRONG.
+- Fixed: bcreiner draft GCM paragraph (+ scaling sentence; backup bcreiner_response_draft_v2_short.md).
+- 00_create_era5_te_counts.py rewritten: --counts_file, --out_dir, --scale --ref_years A B --ibtracs {te_file,all_agency} --clip C
+  (no defaults for the scientific choices). Unscaled output regression-tested identical to model 3 tables. Multipliers CSV written with --scale.
+  Test outputs in /mnt/share/scratch/users/mfiking/te_scaling_test. Factors 1980-2014 clip1: te_file AU1.09 EP1.64 NA1.54 NI1.62 SI1.08 SP1.02 WP1.18;
+  all_agency AU.89 EP1.30 NA2.52 NI1.26 SI.99 SP1.46 WP1.19 (te_file NA IBTrACS 263 vs all-agency 431 over 1980-2014!).
+- source_config: ERA5_VARIANT=deg1p0_te_scaled -> run folder era5_tc_risk_run_te_scaled, suffix _era5_te_scaled, draw table era5 (deg1p0).
+- compare_era5_ibtracs.py: ERA5_RUNS += era5_te_scaled (deg1p0, 1950).
+- WAITING: bedalton basin_counts for new 1950-2025 TE run; user/bcreiner decisions: ref years, IBTrACS series, clip.
+- Launch plan once counts exist: create table to storm_counts/era5 (--first_year 1950 --scale ...); hard-link thermo/env_wnd 1950-2025 from
+  era5_tc_risk_run_ibtracs_all into era5_tc_risk_run_te_scaled; RUN_ROOT=... ERA5_VARIANT=deg1p0 COUNTS_LONG=<table> sbatch run_era5_chunked.sbatch;
+  chain run_climada_chain.sbatch with ERA5_VARIANT=deg1p0_te_scaled (afterok), stop guard + stage4 waiter as for model 4; score ERA5_RUN=era5_te_scaled.
+- Resume prompt: "Continue model 5 (ERA5 1.0 TE counts scaled to IBTrACS, 1950-2025): check bedalton basin_counts at
+  tempestextremes/outputs/era5/era5/r1i1p1f1/historical/degree_0.25/basin_counts; confirm ref years/IBTrACS series/clip; then follow the launch plan in memory.md."
+
+### 2026-11-09 ~20:30 — model 5 decisions + bins built
+- USER DECISIONS: strict GCM method for 1-4: IBTrACS = gcm_files (pooled max over CMIP6 historical basin_counts), ref 1965-2014 (accept
+  1965-79 undercount, same as GCMs), clip 1 / GL clip 7 (GL own factor), bedalton's basin_counts. ONE change: yearly counts (model 5 run);
+  BayesPoisson bins generated afterwards from the same scaled yearly series.
+- 00_create_era5_te_counts.py: --ibtracs gcm_files added, --gl_clip required with --scale; writes era5_te_scaled_yearly_<tag>.csv (unrounded,
+  combined_complete_data counterpart). Verified: MPI-ESM1-2-HR historical reproduced exactly (diff 0.0) vs combined_complete_data.
+  (CMCC/MRI differ only because notebook zero-fills 1965-69 for files starting 1970; n/a for ERA5.)
+- NEW 00_create_era5_te_bins.py: BayesPoisson (TCBinDetector cell 16 copied, no ruptures) -> GCM-format bins + same counts in 1yr layout
+  (era5_te_bayespoisson_time_bins_1yr_<tag>.csv) runnable by run_era5_chunked.sbatch. --validate_gcm: all 824 GCM bin rows reproduced exactly.
+- E2E test on June counts (ref 1970-2014) in /mnt/share/scratch/users/mfiking/te_scaling_test/era5_e2e: bins 1970-88/1989-2002/2003-25.
+- Final command once basin_counts exist (team out dir):
+  python 00_create_era5_te_counts.py --first_year 1950 --last_year 2025 --scale --ref_years 1965 2014 --ibtracs gcm_files --clip 1 --gl_clip 7
+  python 00_create_era5_te_bins.py --yearly .../era5_te_scaled_yearly_1950_2025_ref1965_2014_gcm_files_clip1_gl7.csv
+
+### 2026-11-09 ~21:30 — TE basin counts reconstructed ourselves
+- Upstream rule recovered (00_count_te_basins.py, --check_june: 447/447 June rows exact): year = first point's year; basin by first point lon
+  (0-360, east edge inclusive): NH NI (40,100] WP (100,180] EP (180,290] NA (290,360]; SH SI [0,100] AU (100,180] SP (180,250]; GL = all storms.
+- BIG FINDING: EP extends to 70W -> Gulf of Mexico/Caribbean/W Atlantic storms counted as EP (134 of 767 June EP). GCM files' IBTrACS boxed
+  the same way (NA 263 vs all-agency 431, EP 757 vs 601, 1980-2014). tc_risk's NA mask is the whole Atlantic -> GCM (and models 3-4) NA
+  storm counts ~40% low, EP ~25% high. Needs raising with bcreiner/bedalton.
+- New 1950-2025 counts (scratch): /mnt/share/scratch/users/mfiking/te_basin_counts/era5_r1i1p1f1_historical_basin_counts_1950_2025_reconstructed.csv
+  5228 storms, 28 in no basin; 2 Med storms (18.75E) in unpinned NI-west gap -> no basin. vs June 1970-2025: NI +33%, AU +10%, rest ~same, r .81-1.0.
+- PENDING user decision: launch model 5 on reconstructed counts (strict boxes incl. EP/NA issue) or wait for bedalton / fix boxes.
+
+- 2026-11-09 19:38: Model 4 S4 complete (4A 651229, 4B a0 651336, a1 651335 all D); S3 a0 wf 651245 1135/1568. Model 5 agenda written: /mnt/share/scratch/users/mfiking/model5_agenda.md (preview factors AU.99 EP1.65 NA1.67 NI.99 SI.89 SP1.01 WP1.17; bins 1950-69/70-87/88-02/03-25). Awaiting user go to launch.
+
+### 2026-11-09 ~22:00 — MODEL 5 LAUNCHED (ERA5 1.0 + TE counts scaled to IBTrACS, GCM method, yearly, 1950-2025)
+- Agenda: /mnt/share/scratch/users/mfiking/model5_agenda.md (user approved "lets launch this").
+- Counts (team storm_counts/era5, tag 1950_2025_ref1965_2014_gcm_files_clip1_gl7): era5_te_scaled_{time_bins_1yr,time_bins_wide_1yr,
+  multipliers,yearly}_<tag>.csv from reconstructed basin counts (scratch te_basin_counts/...reconstructed.csv). Factors AU .986 EP 1.645
+  NA 1.668 NI .986 SI .892 SP 1.006 WP 1.167 GL 1.189. Bins (for model 5b): era5_te_bayespoisson_{bins,bins_wide,time_bins_1yr,
+  time_bins_wide_1yr}_<tag>.csv; bins 1950-69/1970-87/1988-2002/2003-25.
+- thermo/env_wnd 1950-2025 hard-linked from era5_tc_risk_run_ibtracs_all into /mnt/share/scratch/users/mfiking/era5_tc_risk_run_te_scaled (152 files).
+- Jobs: tc_risk 5059071 (default 15-yr chunks, log scratch era5_chunked_5059071.log), chain 5059072 (afterok; ERA5_VARIANT=deg1p0_te_scaled;
+  S1 375x56G — lowered from 450 because model 4 S3 ~70G x330 = ~23 TB; S3 330), stop guard 5059073, stage4 waiter 5059074 (label era5tes,
+  4B caps 1000/400).
+- Next: score with ERA5_RUN=era5_te_scaled when 4B done (compare_era5_ibtracs, country_comparison, year_comparison, draw_spread_test,
+  three_way_summary); model 4 (chain 4031240) still in S3 -> score ERA5_RUN=era5_te_deg0p25 when done.
+RESUME PROMPT: "Check model 5 (tc_risk 5059071, chain 5059072, stop guard 5059073, stage4 waiter 5059074) and model 4 (chain 4031240);
+  score whichever finished (see .claude/memory.md 2026-11-09 ~22:00)."
+
+### 2026-11-10 09:45 — check-in
+- Model 4 COMPLETE: S3 admin1 done 05:30 (stop guard cancelled chain 4031240 before step 4); 4A 651229, 4B 651336/651335 all D.
+  Scoring submitted (ERA5_RUN=era5_te_deg0p25, log era5_vs_ibtracs/score_era5_te_deg0p25_<id>.log). Then rerun three_way_summary.py + year-to-year table.
+- Model 5: tc_risk 5059071 COMPLETE 02:34 (all chunks 100/100 draws every basin-year; combine exit 0). Chain 5059072 in stage 1 since 02:34:
+  2238 tasks done, 2 left (task 328 timed out at 4h, retry with 6h running; task 371 near 4h). Then waiter 5059074 starts 4A/4B; chain does S2/S3.
+- 2026-11-10 ~10:00: memory in use 0.3 TB (S1 1 task left). Raise watcher 5272974 (era5_raise_s3_both.sh 440 5059072): raises model 5 S3 a0 + a1
+  workflows to 440 when they start (~31 TB at ~70G avg + 4B <=12 TB). Model 4 S3 a0 was the long pole (15 h at 330, always at cap).
+- 2026-11-10 11:30: model 5 S1 wf 651556 D (done 10:11), S2 wf 651682 D (10:11-11:29), 4A wf 651689 running, S3 a0 launcher started 11:29.
+  Launcher "Running workflow with ID" is BUFFERED (appears in chain log only at workflow end) -> log-based raise watcher 5272974 cancelled;
+  replaced by 5448979 (era5_raise_s3_jobmon.sh 440 651689 5059072: polls jobmon workflow_status for stage3_admin{0,1} wfs > 651689).
+- 11:30: model 5 S3 admin0 = wf 651767 (2128 tasks), raised to 440 at 11:30:36 (confirmed). Watcher 5448979 now waits for S3 admin1.
+- 2026-11-10 11:50: MODEL 4 SCORED (Slurm 5272172, 10 min, ALL_SCORING_DONE; outputs era5_vs_ibtracs/era5_te_deg0p25/). three_way_summary.py rerun
+  with 4 models (3-model CSVs kept as *_3models_2026-11-08.csv). Model 4 ~= model 3 everywhere (0.25 ~= 1.0 again): exposure log detr r GL .24
+  (.21) NA .23 EP .00 WP .29 NI .22 SH .13; landfall r GL .21; ratio GL 1.95; PIT central90 .78; ENSO rho .20 p .18; xcountry r .93.
+  Still to do: 4-model year-to-year table; add model 4 to bcreiner draft (pending user).
+- 2026-11-10 ~12:00: year-to-year table now a script: era5_vs_ibtracs/year_to_year_models.py -> year_to_year_models.csv (models 1-4; adds model 5
+  automatically once era5_te_scaled/yearly.csv exists; reproduces year_to_year_three_models.csv 18/18 exactly). Model 4 vs 3: max yearly diff .07,
+  none changes significance; EP 5-yr exposure -.05 -> -.23 (n.s.).
+- bcreiner draft updated for model 4 (backup bcreiner_response_draft_v3_3models.md): model list + model 5 "running, ~Thursday";
+  "(model 3; model 4 gives the same picture)"; resolution point now "model 2 vs 1, model 4 vs 3". Still open: point 1 WP/SI values not detrended.
+- 2026-11-10 ~12:10: bcreiner draft point 1 now detrended (seed-rate summary detrended_r 1980-2023: NA .52 EP .67 AU .57, WP -.01, SI -.18) + italic note that the earlier version quoted raw WP -.14 / SI -.16. Draft has no open issues.
+- 2026-11-10 18:25: model 5: S1/S2/4A (651689 D, 15:29) done; 4B admin1 wf 652161 D (17:38); 4B admin0 wf 652162 5730/6325 groups done, rest running; S3 a0 wf 651767 1328/2128 done, 431 running (cap 440). 40 TB in use. Est. S3 a0 done ~22:30, a1 ~01:30 Wed; then score (~10 min).
+- 2026-11-10 ~18:45: three_way_summary.py now adds model 5 ('1.0 TE scaled', own scaled count table; backup three_way_summary_pre_model5.py.bak). Score waiter 5976901 (era5tes_score_when_done.sh): waits for S3 a1 done (stop guard log) + 4B a0/a1 status D + 4A done, then sbatch scoring ERA5_RUN=era5_te_scaled + three_way_summary + year_to_year_models (log era5_vs_ibtracs/score_era5_te_scaled_<id>.log, SUMMARIES_DONE at end).
+
+### 2026-11-17 09:30 — status summary (nothing running)
+- MODEL 5 COMPLETE + SCORED: S3 a0 wf 651767 done Wed 11 07:51 (~20 h at 440), a1 wf 652444 (raised to 440) done 10:41; 4B a0 652162 D 20:51 Nov 10.
+  Scoring Slurm 6527259 (ALL_SCORING_DONE + SUMMARIES_DONE); outputs era5_vs_ibtracs/era5_te_scaled/, three_way_summary_latest.txt, year_to_year_models_latest.txt.
+- Model 5 vs 3 (1980-2025 detr): counts GL .44 (.40) NA .69 WP .76 NI .36 (.45); exposure log GL .17 (.21), NA .53* (.23! ~= model 1 .54), EP .00,
+  WP .18, NI .10, SH .20; landfall GL .24; ratio GL 2.49 (= model 1 2.48; NA 1.97, EP 15.7); PIT central90 .67, raw below all .93; ENSO rho .27 p .07;
+  5-yr exposure NA .74 WP .73. NA exposure jump .23 -> .53 NOT yet explained (new TE run vs June counts? scaling 1.67x?).
+- Open: 1950-1979 look (agenda item 7); explain NA jump; bcreiner draft still says model 5 "running ~Thursday" -> add results; EP/NA 70W
+  boundary message to bcreiner/bedalton not sent; optional model 5b (bins); code changes uncommitted (commit only if asked).
+- 2026-11-17 ~09:45: Model 5 results dashboard (Claude artifact, Data type): https://claude.ai/artifact/Rx2zCYf4uUtyEBw96CGvBY.
+  Files (fixed uploads, built by scratchpad m5dash/prep.py): storm_counts.csv, exposure_yearly.csv, scorecard.csv (2 dp), factors.csv;
+  calcs period_r (1950-79 vs 1980-2025 detr r) and ratio5 (5-yr exposure ratio). Page check not yet run (tab hidden) - fix if user reports a broken chart.
+  1950-79 model 5 r: counts GL .57 NA .19 EP .33 WP .63 NI .49 SH .47; exposure GL .21 NA -.04 EP .14 WP .29 NI .25 SH .28.
+- 2026-11-17: dashboard: added 'Why model 5 runs at 1.0°' note under the model cards (models 1 vs 2, 3 vs 4 exposure + landfall r from scorecard marks). Page check still not_shown (tab hidden).
+
+## 2026-11-17: dashboard notes (artifact Rx2zCYf4uUtyEBw96CGvBY, files/index.html v3)
+- "Why model 5 runs at 1.0°" now a heading + bullets (div#why-1deg, scorecard-driven numbers).
+- New div#why-all-agency: official IBTrACS missing pre-1980 storms (1950-69 WP+NI+SH: 1 official vs 1,062 all-agency;
+  1970s WP 74/285, NI 0/62, SI 28/121; 1980s SI 77/118, NI 26/39; 1990-2024 3,039 vs 2,879 = +6%, NA/EP ~same);
+  all-agency = official-first with gaps filled; model 5 starts 1950; models 1-2 used all-agency counts.
+  Disclosed: model 5 1980-2025 global exposure r vs official -0.05 (vs 0.17 all-agency); WP -0.15 vs 0.18.
+- v4: scorecard dropdown now opens on "Storm counts, yearly r" (first option + M5.metric default); "Read with care"
+  caveats split into 4 bold heads with sub-bullets.
+
+## 2026-11-19: reviewer questions on the dashboard (EP 16x, "no difference" at 0.25, draws)
+- EP 16x decomposed (1980-2025): model 1 (exact all-agency counts, 815 EP storms) already 11x -> tc_risk EP tracks land
+  2.8x as often (592 vs 215 landfalls). Model 5 gives tc_risk 1109 EP storms (1.36x all-agency) and 415 NA (0.67x of 621);
+  model 3 247 NA (0.40x). 11x * 1.36 ~ 15-16x. NA exposure jump .23->.53 plausibly from NA storms 40% -> 67% of real.
+- Basin rules: TE/gcm_files IBTrACS = lon boxes (EP 180-290E incl Gulf/Caribbean); tc_risk = genesis masks (NA whole Atlantic);
+  our all-agency counts = tc_risk masks.
+- 0.25 vs 1.0 NOT identical: 0.25 env really 721x1440; tracks independent (0/29 shared genesis). Yearly series r .91-1.00,
+  but 0.25 gives 2-5% less exposure consistently (46-yr total z -3 to -6; EP -5%), lower LMI. Doesn't change r vs IBTrACS.
+  Page wording "no difference" should become "small, consistent difference". Pilot (Oct 27): 0.25 3.5x slower/10x memory.
+- Draws: 100 per basin-year in tc_risk for every model; CLIMADA used all 100; scores use mean of 100, spread p05-p95.
+- 2026-11-19 basin rules compared (tc_risk default_config basin_bounds + land/<b>.nc masks vs TE boxes):
+  NA/EP: TE straight line 70W; tc_risk = Central American isthmus (NA starts ~97W at 20-25N, ~83W at 10-15N).
+  AU/SP: TE 180; tc_risk masks 170E (SP 170E-100W) -> storms forming 170-180E (Fiji/Vanuatu) AU in TE, SP in tc_risk. NOT yet quantified.
+  SP east edge TE 110W vs tc_risk 100W; NI/WP TE 100E vs tc_risk Malay Peninsula/Indochina coast; SI/AU 100E same.
+
+## 2026-11-19: basin-rule audit (CMIP6 vs now) — scripts in session scratchpad basincheck/
+- CMIP6 path: TE stitched_nodes -> upstream basin_counts (storm_count + ibtracs_count, bedalton, code not accessible)
+  -> bcreiner detect_time_bins.ipynb (IBTrACS = max over models' hist files; clip 1/GL 7; factor = IBTrACS/TE 1965-2014
+  per model/variant/basin, applied to all scenarios) -> combined_complete_data.csv -> BayesPoisson
+  tempestextremes/outputs/cmip6/bayespoisson_time_bins_wide.csv (constants TIME_BINS_WIDE_DF_PATH, both repos)
+  -> get_tracks_per_year -> tc_risk (genesis inside land/<b>.nc masks, bcreiner repo == vendored, md5 identical).
+- GCM TE storm_count = box rule: MPI hist 343/345 basin-years exact (masks 277); EC-Earth3 288/313 (masks 210);
+  NA totals exact under box. Residual mismatches SH (SI/SP), cause unknown.
+- GCM ibtracs_count = box rule (1980-2014 NA 263 vs box 271 vs mask 431; EP 757/764/602); selection not exact (unknown).
+- Pinned deaths file basins_standard = TE boxes 100% (not tc_risk masks): 46 storms forming 170-180E labelled AU, tc_risk = SP.
+- CORRECTION (pandas read "NA" as NaN earlier): deaths file HAS 282 NA storms.
+  basins_ibtracs = IBTrACS's own basin field at genesis (98.6%; 14 central-Pacific storms IBTrACS-EP labelled WP).
+  basins_standard = hybrid: NA = IBTrACS NA (Gulf/Caribbean in NA, agrees with tc_risk), elsewhere TE-style lines
+  100E (NI/WP, SI/AU) and 180 (WP/EP, AU/SP). Differs from tc_risk masks at AU/SP (46 storms 170-180E: AU vs tc_risk SP).
+- CMIP6 ibtracs_count reproduced best by TE box rule (|diff| 0.82/basin-yr; NA 271 vs 263) — NOT basins_ibtracs (no AU; NA 435)
+  nor basins_standard (NA 435, |diff| 2.0). CMIP6 does not use basins_ibtracs.
+- Deaths file (mtime 2026-05-22) predates the Nov 4 EP/SP longitude fix: only 2 IBTrACS-EP and 18 SP-east-of-180 storms -> stale for EP/SP.
+- 2026-11-19 checked downloads/cmip6/"Basin definitions" (a cartopy plot script, rectangles "IBTrACS" vs "tc-risk"):
+  WRONG: NA/EP straight 100W for both (real = isthmus; tc_risk EP mask east edge -77.5@5N, -85@10N, -94@16N; 188/815 IBTrACS EP
+  storms 1980+ form east of 100W); tc-risk AU/SP drawn 180 (genesis mask 170E; config rect 180); tc-risk SP east 110W (mask 100W);
+  SP segment 180->180 zero width. RIGHT: WP 100-180, NI 30-100, SI 20-100, IBTrACS SI/SP 135E (data 134.8/135.0).
+- CLIMADA basins: main (CMIP6/ERA5) = tc_risk track file basin (masks); its basin_bounds dict = tc_risk config rects, only hazard grid.
+  IBTrACS CLIMADA = from_ibtracs_netcdf(basin=) (any point) then stage 1 keeps only first-point basin == task (= basins_ibtracs);
+  BASINS EP WP SP SI NA NI (no AU, no SA). 0/3811 storms in >1 basin.
+- CMIP6 tc_risk reads tempestextremes/outputs/cmip6/bayespoisson_time_bins_wide_max_bin_5.csv (tc_risk_functions._load_time_bins_wide_df
+  tries it first; plain _wide.csv only fallback) = same BayesPoisson bin counts split into <=5-yr periods (rows duplicated x4, first used).
+  Confirmed by CMCC hist run folders 1965-69,70-74,75-78,79-82,83-85 (plain bins 1965-74/75-85/86-2014).
+  TE upstream: DetectNodes (psl, zg, uas/vas 6hrPlevPt, 5-yr chunks; instrings/ saves/ files) -> StitchNodes -> basin_counts.
+  IBTrACS CLIMADA run uses observed tracks: no tc_risk, no counts table.
+- 2026-11-19 CMIP6 TE->tc_risk chain documented for user (notebook cells 0-2,16,20; time_period_functions.get_time_bins_path(5) via
+  orchestrator MAX_PERIOD_DURATION=5; get_tracks_per_year <basin>_int; compute.run_tracks seeds uniform in config rect, kept where
+  mask>=0.01, lat 3-45). Side notes: notebook scaled_global == scaled_basin (same multiplier); max_bin_5 wide rows duplicated (harmless).
+- 2026-11-19 team write-up DONE: Claude Doc "Basin mismatch at 70°W: TempestExtremes counts vs tc_risk"
+  https://claude.ai/artifact/6fEDaDBBQGV5wDvWKJd119 (doc id 2dd41a07-e693-4db0-be5c-db38f63f1ab8, body node 9610b336-a455, rev 9).
+  Sections: summary, issue, storm examples (Katrina/Wilma/Mitch/Ida/Michael -> TE "Pacific"), pipeline steps, impact, other
+  boundaries (170E, deaths file), fix + decision checklist, checks. Not yet shared with team (user's call).
+- 2026-11-19 explainer page published: "The 70°W basin mismatch" https://claude.ai/artifact/KrTTyHkSQuCxC72t7rytip
+  (source scratchpad basinpage/: figs.py -> figA.png Atlantic zoom with genesis points, figB.png global box-vs-mask disagreement;
+  template.html -> basin-mismatch.html with base64 images). Private until user shares. Doc version stays at 6fEDaDBBQGV5wDvWKJd119.
+- Page v2: figA now draws tc_risk NA/EP divide (step line 98W >=18N, 89W 14-18, 84W 10-14, 82W 9-10, 75W <9N, from
+  generate_land_masks lat_box_NA/lon_box_NA). IBTrACS basin vs tc_risk mask 1980-2025: EP 815/815, NA 621/629 (8 over land).
+  Added "Why not just move the line to 85°W?" (answer: divide isn't a meridian; use the masks).
+- 2026-11-19 EP 16x investigation (scripts scratchpad basincheck/ep_tracks_kt.py, ep_rmw.py, ep_inland.py, ep_exposure.py):
+  "landfall_storms" in scoring = storms with any exposure (not centre landfall). Model 1 EP 1980-2025 vs IBTrACS:
+  exposing storms 592 vs 215 (2.75x) x people per exposing storm 3.75M vs 0.94M (4x; median 2.18M vs 0.18M) = 11x.
+  Cause: tc_risk storms first reach 34kt within 100 km of land 24% vs 4% (81% of those land); centre landfall 37% vs 12%;
+  48h heading 93 vs 151 deg (north vs WNW). NOT: overall genesis (110W 14.6N vs 108W 13.9N), LMI (64 vs 65 kt), duration,
+  inland distance (41 vs 42 km); RMW est ~equal TS, 21 vs 15 nmi hurricanes (minor). Exposure spreads to US 274M vs 4M,
+  Guatemala 225M, Canada 22M. tc_risk vmax stored m/s labelled kn; stage1 --reestimate_central_pressure converts (OK).
+  Likely cause: random seeding in mask + 1deg ERA5 env near coast/Gulf of California; steering north. Proposed test: rerun
+  model 1 EP excluding genesis within 100 km of land. Page v3 has side-by-side basin maps (figC) + track maps (figD).
+- 2026-11-20 page v4: 16x section rewritten (tc_risk ~11x via 2.8x exposing storms x 4x people/storm; 70W x1.36 -> ~15-16x),
+  "why model 1" callout (counts match IBTrACS; model 5 3.94M vs 3.75M per storm). Stats rerun on ALL 100 draws
+  (ep_all100.py -> ep_all100.csv; 1:15 wall, 8 procs): near-land 24.0% vs 4.3%, landfall-if-near 82% vs 23%, centre landfall
+  38% vs 12% (310 vs 99/draw), heading 93 vs 151, genesis 109.7W 14.5N vs 108.0W 13.9N, LMI 65/65, dur 89/93, inland 40/42 km.
+  NOTE file naming: unsuffixed tracks file = draw 0, _eN = draw N+1 (earlier 10-draw run used valid distinct draws).
+- 2026-11-20 all-basin comparison (basincheck/all_basins.py, all_basins_exp.py; 100 draws, IBTrACS by tc_risk mask):
+  exposure ratio model1/IB: NA 2.9 (storms 1.67 x per-storm 1.74), EP 11.0 (2.75 x 3.98), WP 2.5 (1.19 x 2.12), NI 1.3 (0.83 x 1.61),
+  SH 6.0 (1.38 x 4.34). Real per-storm median: EP 0.18M, SH 0.04M vs NA 1.26, WP 7.1, NI 9.8M.
+  Near-land 34kt start tc_risk vs IB: AU 34/23, EP 24/4, NA 30/15, NI 32/12, SI 18/7, SP 22/21, WP 24/14 %.
+  Centre landfall: AU 66/40, EP 38/12.5, NA 72/46, NI 88/58, SI 42/18, SP 6/11, WP 67/52 %.
+  Poleward (>1deg/48h) LOWER for tc_risk in all basins (EP 59 vs 79). Westward: EP 73 vs 89 (less), WP 68/77, NI 54/64; NA,SI,AU,SP more.
+  CORRECTED page (v7): EP storms don't "turn north"; they drift west less and stay near Mexico.
+
+## 2026-11-20 — wind unit check (before handoff doc)
+- Task: user wants a handoff doc summarizing TE -> tc_risk -> CLIMADA and an audit agenda for unit conversions (m/s <-> knots). First step: settle whether vmax_trks is m/s or mislabelled.
+- Finding: tc_risk computes vmax_trks in m/s (tc_wind.axi_to_max_wind, seed_vmax_threshold_ms=18). Raw tc_risk files carry NO unit attr. tc_risk_functions.py:470/484 copies vmax_trks unchanged into max_sustained_wind and sets global attr max_sustained_wind_unit="kn" -> the LABEL is wrong, the values are m/s. Verified on MRI-ESM2-0 SI e72: raw and CLIMADA-input values identical (peak 19.5–72.7), attr "kn".
+- Same writer computes category with m/s Saffir-Simpson cutoffs (33/43/50/58/70) -> correct. central_pressure (add_tc_params.py:150) and stage1 reestimate (01_climada_intensity_main.py:123) both convert x1.943844 -> correct (median min cp 974 hPa).
+- CLIMADA H08 overwrites vmax from pressure; RMW estimated from pressure -> the wrong "kn" label does not reach the wind field in current runs. Stage1 --convert_wind_to_knots flag exists, default off (sbatch passes only --reestimate_central_pressure).
+- Next: write handoff doc (TE / tc_risk / CLIMADA summary + list of every conversion site to audit).
+- Resume prompt: "Continue: wind unit check done (vmax m/s, mislabelled kn at tc_risk_functions.py:484). Now write the handoff document for the unit-conversion audit."
+
+## 2026-11-20 — CLIMADA unit audit (user chose to continue investigating instead of a handoff doc)
+- BUG FOUND: stage 2 double-converts the RR table. rd/cvd_rr_samples.csv `windspeed` = 12.8611..64.3055 step 2.57222 = 25..125 kt ALREADY in m/s (x0.514444). Since the first commit (climada_python 16ee6160, 2026-02-25) the code has treated the column as knots and multiplied by 0.514444 again: climada/main/02_relative_risk_main.py:205 and climada/ibtracs/02_relative_risk_main.py:142 (plus old climada_python scripts). The effective table becomes 6.6..33.1 m/s.
+- Effect: footprint unchanged (stage 2 uses haz.intensity, which CLIMADA zeroes below 17.5 m/s). RR is too high: a pixel at W m/s gets the RR for W/0.514 m/s, capped at max RR for >=33 m/s. Per-pixel PAF inflation RD 1.16x (17.5) to 1.28x (33); CVD 1.20x to 1.75x. Affects both IBTrACS and tc_risk runs (so ratios between them are roughly preserved, absolute PAFs are not).
+- Provenance of the CSVs is not in any repo; confirm with whoever produced the RR samples that the column is m/s.
+- Checked OK: stage 1 intensity m/s (CLIMADA H08); IBTrACS stage 1 uses from_ibtracs_netcdf (kn, correct label); stage 4b max_wind_speed in m/s, no conversion. Minor: stage 1 exposure-hours/landfall threshold 17.0 m/s vs CLIMADA 17.5 / 34 kt = 17.49.
+- Next: user decides on the fix (drop knots_to_ms in both stage 2 files, rerun stage 2+). Could quantify the total PAF impact from stage 1 intensities.
+- Resume prompt: "Continue unit audit: stage 2 RR double-conversion found (02_relative_risk_main.py:205, ibtracs :142). Decide fix / quantify impact, then audit TE and tc_risk stages."
+
+## 2026-11-20 — explainer page v9
+- Added section "It isn't only the E. Pacific" (all-basin exposure table + track statistics table + how-to-read bullets) after the E. Pacific 16x section, before "70°W isn't the only edge". Source: scratchpad/basinpage/allbasins_section.html; template backup template_v8_backup.html. Published v9 at https://claude.ai/artifact/KrTTyHkSQuCxC72t7rytip.
+- User is now reviewing the RR tables (stage 2 double-conversion finding).
+- Root cause (2026-11-20): the original handoff function interpolate_rr_from_windspeed (climada_python notebooks/relative_risk.ipynb and script/climada/old/01_relative_risk_old_01_20_26.py) already did knots_to_ms(rr_samples_df['windspeed']) on the m/s column. The notebook's saved output shows the CSV already in m/s (12.86110...) when the prototype ran, so the CSV was never in knots in our copies. The refactor (build_rr_interpolator) carried the bug over faithfully; it did not introduce it. The original's min_windspeed_ms = knots_to_ms(25) = 12.86 was computed but never used.
+- PAF impact measured (2026-11-20; scratchpad/basincheck/rr_impact.py + rr_impact_summary.py -> rr_impact_summary.csv). Population-weighted (0.1 deg pop x stage 1 intensity), IBTrACS 1980-2025 (2630 storms) and ERA5 model 1 draws 0/2/3. Exposure counts unchanged. PAF as run / correct: RD 1.19x (IBTrACS 1.193, model 1 1.196; range over 100 RR samples 1.05-1.30); CVD 1.39x IBTrACS / 1.42x model 1 (range 1.25-1.55). Uniform across basins (RD 1.18-1.20, CVD 1.33-1.43). Median population-weighted wind 21-23 m/s. tc_risk/IBTrACS PAF ratios inflated only ~0.3% RD, ~2.5% CVD.
+
+## 2026-11-20 — checked bedalton's new TE counts (americas_fix)
+- File: tempestextremes/outputs/era5/era5/r1i1p1f1/historical/degree_0.25/basin_counts/era5_r1i1p1f1_historical_basin_counts_americas_fix.csv (+ detailed_results_americas_fix.json). EP/NA split now a polygon along the Central American divide.
+- Same 607 rows/columns as the original; only EP and NA change (every year); totals and other basins identical. 1980-2025: TE EP 674->520, NA 248->402; ibtracs_count EP 1000->761, NA 358->597.
+- New divide vs tc_risk masks: 100% agreement on 96,418 seedable 0.25 deg cells except 4 cells near Panama (78-79W, 8.25-8.75N). IBTrACS first-34kt points: 795 EP / 620 NA, all match tc_risk masks (old rule put 248 NA storms in EP).
+- Yearly r TE vs IBTrACS: EP 0.26 -> 0.38, NA 0.76 -> 0.74. TE/IBTrACS ratio ~0.67-0.68 both basins.
+- Still unfixed: AU/SP split at 180 (tc_risk 170E): 74 IBTrACS storms form 170E-180, tc_risk says SP, TE box says AU. SP east edge 250 vs tc_risk 260 (no storms there).
+- SH split check (2026-11-20): IBTrACS has NO AU basin; its SI/SP label switches at 135E (first points: <=135 SI, >135 SP; 1 storm at 134-135 labelled SP). tc_risk masks AU/SP at 170E (all latitudes). TE boxes AU/SP at 180. So 3 different splits. IBTrACS SH first points 1980-2025 in 170E-180: 90 (74-75 by first 34 kt point); tc_risk SP (170-260E) 235 storms vs TE SP box (180-250E) 145 -> TE under-counts SP by ~38%. Corrected earlier "IBTrACS splits at 180/170" confusion.
+
+## 2026-11-20 — explainer page v10 (South Pacific section)
+- New figE.py/figE.png (SW Pacific zoom, purple 170E tc_risk divide, dashed 180 TE line, orange strip, IBTrACS first points >=34kt, labels Gita 2018, Heta 2004, Yasi 2011, Percy 2005, Winston 2016, Harold 2020, Judy 2023). Template placeholder {{FIGE}} — rebuild loop must include ('{{FIGE}}','figE.png').
+- Section "The South Pacific edge: 180° against 170°E" inserted before "Proposed fix" (source sp_section.html). Numbers (>=34kt, first point, 1980-2025): strip 83; SP 138 TE vs 221 tc_risk (-38%); AU 604 vs 521 (+16%); ERA5 TE AU 591->508, SP 153->237. Also edited the AU/SP bullet in the edges section and step 1 of Proposed fix (americas_fix started). Backup template_v9_backup.html. Published v10.
+- Slack draft used all-first-point IBTrACS numbers (90; 632/542; 145/235) — page uses >=34kt (83; 604/521; 138/221).
+
+## 2026-11-20 — wider conversion audit
+- Checked OK: tc_risk inputs (CMIP6 tos degC -> +273.15 in calc_thermo; psl Pa; ta K; hus kg/kg; plev Pa; ERA5 native sst K, sp Pa, levels hPa -> x100 in calc_thermo, env_wind picks 250/850 vs 25000/85000 by units attr); tc_risk sphere km*1000/dt -> m/s; coupled_fast v*1.94384 is upstream knots-based alpha fit; env pressure 1013-0.15|lat| hPa; stage1 exposure hours = 1 h per step (all inputs hourly, time_step 1); IBTrACS exposure hours use real time_step; stage 3 PAF nearest-resampled to 100 m pop, pop summed; stage 4b same for exposure hours.
+- Harmless but wrong: tc_estimation.estimate_rmw_willoughby / estimate_rmw_shear feed knots into Willoughby formulas that take m/s and return km (labelled nm). Ensemble RMW/ROCI/pressure are NOT used: all stage1 outputs record central_pressure_source = climada_fit and radius_max_wind is zeroed so CLIMADA estimates RMW from pressure.
+- NEW BUG (big): CLIMADA's _estimate_pressure fit (1026.34 -0.05504 lat -0.03536 lon -0.7357 kn) was fitted on IBTrACS native lon (mostly -180..180; refit reproduces const 1026.7, lon -0.041; a 0..360 refit gives const 1016, lon +0.059). CLIMADA's own FAST reader converts lon to -180..180 before the fit. Our pipeline feeds lon % 360: stage1 estimate_central_pressure_with_climada (01_climada_intensity_main.py:121) and add_tc_params (tc_risk lon 0..360). -> western-hemisphere points (NA, EP, SP east of 180) get central pressure 12.7 hPa too low (0.03536*360). IBTrACS CLIMADA uses native lon (correct) -> biases model vs IBTrACS in NA/EP/SP.
+- Running scratchpad/basincheck/lon_pressure_test.py (NA + EP, model 1 draw 0, 2005-2009): wind field / pop / PAF effect of the convention.
+- lon test result (lon_pressure_test.csv; model 1 draw 0, 2005-2009, 0.1 deg, H08, pop 2005): EP 83 storms: median min cp 980.2 -> 967.5 as run; median grid peak 30.9 -> 37.2 m/s; cells 1.49x, pop exposed 1.36x, RD PAF*pop 1.37x. NA 80 storms: 980.6 -> 967.9; 33.9 -> 42.1 m/s; cells 1.32x, pop 1.35x, PAF*pop 1.35x. Fix = drop `% 360` in estimate_central_pressure_with_climada (input files already -180..180); rerun stage 1+ for tc_risk runs. EP 11x would drop to ~8x, NA 2.9x to ~2.1x (rough). SP east of 180 also affected (untested).
+
+## 2026-11-20 — FIX AGENDA (agreed list; no code changed yet)
+A. Code fixes that change results (batch into one rerun)
+ 1. Stage 2 RR double conversion: drop knots_to_ms on rr_samples_df["windspeed"] in climada/main/02_relative_risk_main.py:205 and climada/ibtracs/02_relative_risk_main.py:142 (+ docstrings). Blocker: RR producer confirms column is m/s. Effect RD PAF 1.19x, CVD 1.4x. Rerun stage 2+ for ALL runs (CMIP6, ERA5 variants, IBTrACS).
+ 2. Stage 1 longitude: 01_climada_intensity_main.py:122 `lon = ds["lon"].values % 360` -> `lon = ds["lon"].values`; fix docstring + stage1_run_config text "(lat, lon in 0..360, ...)". Effect NA/EP exposure+PAF ~1.35x. Rerun stage 1+ for tc_risk runs (CMIP6, ERA5).
+ 3. TE basin counts: EP/NA americas_fix DONE by bedalton (verified); AU/SP edge -> 170E and SP east edge -> 260E pending (Slack sent/drafted). Then rescale -> bins -> tc_risk -> CLIMADA (ERA5 model 5 test first, then CMIP6).
+B. Decisions/confirmations: RR units from producer; upstream IBTrACS selection for ibtracs_count; keep time-bin breaks vs re-detect; adopt tc_risk masks as single basin definition.
+C. Documentation only: add_tc_params central_pressure = legacy ensemble on 0..360 lon, unused (leave files); input-file "kn" label on m/s wind (tc_risk_functions.py:484) unused by H08; tc_estimation Willoughby/shear RMW formulas (kt in, km out labelled nm) unused -> fix or remove.
+D. Minor/robustness: stage1 17.0 m/s threshold vs CLIMADA 17.5; main exposure hours use 1 h/step instead of time_step.
+E. Follow-ups: rebuild IBTrACS deaths file with tc_risk basins; EP near-coast formation test; refresh explainer page + team doc numbers after reruns (11x, 2.9x etc. will drop ~1.35x in NA/EP; PAFs drop).
+- 2026-11-20 13:22: bedalton rewrote basin_counts_americas_fix.csv (+json) with BOTH fixes. Verified: TE storm_count reproduces americas polygon + AU/SP 170E + SP east 260E in 532/532 basin-years (original boxes 264/532, americas-only 414/532). 1980-2025 storm_count AU 591->508, SP 153->237 (incl. new SP 1984 row: 1 TE storm in 250-260E), EP 520, NA 402; ibtracs_count AU 552->478, SP 149->219 (+ 1984 row 4), EP 761, NA 597. Only AU/SP/EP/NA change; GL unchanged and >= basin sum every year; 608 rows (extra = SP 1984). Agenda item A3 complete for ERA5 0.25 TE counts.
+- Decision 2026-11-20: wind threshold is > 17 m/s everywhere (not CLIMADA's 17.5). Agenda item D1 -> A4: pass intensity_thres=17.0 to TropCyclone.from_tracks in climada/main/01_climada_intensity_main.py:357 and climada/ibtracs/01_climada_intensity_main.py:179 (CLIMADA zeroes intensity < thres, trop_cyclone_windfields.py:1044); ideally one shared WIND_THRESHOLD_MS = 17.0 replacing hard-coded 17.0s (exposure hours, landfall, skip checks, backfill_landfall_locations.py:133). Part of the stage 1 rerun for tc_risk AND IBTrACS. Not yet edited.
+- Correction 2026-11-20: user wants the 17 m/s threshold change KEPT SEPARATE from the conversion-bug fixes (not flagged in the original pipeline design). It is NOT part of group A / the bug-fix rerun. New group F (design change, separate run): intensity_thres=17.0 in both stage 1 from_tracks calls + shared constant. Bug-fix rerun keeps CLIMADA's default 17.5 footprint.
+
+## 2026-11-20 — branch cleanup (uncommitted; user reviews before commits)
+- 00_create_era5_te_counts.py: DEFAULT_COUNTS_FILE -> basin_counts_americas_fix.csv; counts-file suffix (after "basin_counts") appended to output tag (e.g. _americas_fix); WARNING when --ibtracs gcm_files used with a suffixed counts file (CMIP6 ibtracs_count still on 70W/180 boxes). Tested into scratchpad/te_counts_test: unscaled 1980-2025 AU 508 EP 520 NA 402 SP 237 match file; gcm_files factors EP 2.141 NA 0.989 SP 0.681 (mixed definitions!).
+- Removed (unstaged): 00_count_te_basins.py (untracked; backup scratchpad/removed_backup/), 3 slurm-*.out, test_task_resources.sh, root test_draw_mapping.py, test_nc_file.py, notebooks/visualizations/orchestrator_storm_admin_analysis_backup.py. Restore tracked ones with `git checkout -- <path>`.
+- Open decision: model 5 rescale IBTrACS target — gcm_files (old boxes) vs te_file (americas_fix ibtracs_count, corrected) vs recount CMIP6 ibtracs.
+
+## 2026-11-20 — AGENDA v2 (supersedes earlier agenda)
+Commits today: f7c6e73 (TE count scripts default americas_fix + run plumbing), 1c3bd45 (clutter removed). 00_count_te_basins.py not committed; backup in scratchpad/removed_backup/.
+A. Bug-fix rerun
+ A1 RR double conversion (stage 2 main:205, ibtracs:142) — waiting on RR producer to confirm m/s. All runs incl. IBTrACS.
+ A2 Stage 1 lon `% 360` (main/01_climada_intensity_main.py:122) — ready; tc_risk runs. Fix docstring + stage1_run_config text.
+ A3 Basin counts — ERA5 DONE (americas_fix, both fixes, verified 532/532; default in 00_create_era5_te_counts.py). CMIP6 requested from bedalton 2026-11-20 (both columns, _americas_fix suffix, + IBTrACS selection question).
+ Order: model 5 rescale -> tc_risk -> CLIMADA (A1+A2) as the test; CMIP6 when bedalton's files arrive.
+B. Decisions: RR units; model 5 IBTrACS target (te_file now vs wait for corrected CMIP6 ibtracs_count; gcm_files is wrong: EP x2.14); time bins keep vs re-detect.
+C. Docs only: add_tc_params central_pressure legacy (0..360 lon, unused); input "kn" label on m/s; tc_estimation Willoughby/shear RMW units (unused).
+D. Robustness: main stage 1 exposure hours should use time_step.
+F. Separate design change (after A): wind threshold >17 m/s (intensity_thres=17.0 + shared constant) in both stage 1 pipelines.
+E. Follow-ups: IBTrACS deaths file rebuild with tc_risk basins; EP near-coast formation test; refresh explainer page + team doc after reruns.
