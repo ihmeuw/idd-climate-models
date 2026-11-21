@@ -20,6 +20,8 @@ generators in ../prep) reads its inputs and output roots from here.
          (the GCM method, 00_create_era5_te_counts.py --scale): output roots stage1_v3_era5_te_scaled, ...
          ERA5_VARIANT=deg1p0_fix: model 1 (deg1p0 tracks and draw table) rerun with the 2026-11-20 fixes
          (RR table in m/s, pressure fit on -180..180 longitude): output roots stage1_v3_era5_fix, ...
+         ERA5_VARIANT=deg0p25_v4: PRODUCTION ERA5 run paired with CMIP6 v4 (0.25 degree, model 5 method on the
+         corrected basin counts, with the fixes): output roots stage1_v3_era5_v4, ..., 0.25 degree draw table.
 
 Launch a stage for ERA5 with:  CLIMADA_SOURCE=era5 python 0X_..._launcher.py
 """
@@ -53,6 +55,10 @@ if IS_ERA5:
         # Model 1 rerun with the 2026-11-20 fixes (RR table in m/s, pressure fit on -180..180 longitude,
         # time-step exposure hours): same tc_risk tracks and draw table as deg1p0, new output roots
         "deg1p0_fix": ("era5_tc_risk_run_ibtracs_all", "_era5_fix", "storm_draw_table_era5.csv"),
+        # PRODUCTION ERA5 (pairs with CMIP6 v4): 0.25 degree tracks with the model 5 method on corrected counts
+        # (americas_fix TE counts scaled to IBTrACS with the corrected CMIP6 target, BayesPoisson bins), 2026-11-20
+        # code fixes; environment fields hard-linked from era5_tc_risk_run_ibtracs_all_deg0p25
+        "deg0p25_v4": ("era5_tc_risk_run_v4_deg0p25", "_era5_v4", "storm_draw_table_era5_deg0p25.csv"),
     }
     if ERA5_VARIANT not in _ERA5_VARIANTS:
         raise ValueError(f"ERA5_VARIANT must be one of {sorted(_ERA5_VARIANTS)}, got {ERA5_VARIANT!r}")
