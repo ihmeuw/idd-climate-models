@@ -8,6 +8,8 @@
 # Usage: RUN_ROOT=<scratch folder> ERA5_VARIANT=deg0p25 COUNTS_LONG=<1yr long count table> sbatch run_era5_chunked.sbatch
 #   optional CHUNKS="1950-1964 1965-1979 ..." (default 15-year chunks 1950-2025)
 #   optional FIRST_YEAR=1970: combine only 5-year periods from this year (count table starts there)
+#   optional DRAWS_PER_BATCH=10 (default 50): draws per tc_risk task; smaller batches mean more, shorter tasks running
+#     at once (0.25 deg: ~60 s per draw, 48 GB per task) and no tasks near the 3 h limit
 # Exits non-zero if the combine step fails, so a dependent CLIMADA chain (afterok) does not start.
 #SBATCH -J era5_chunked
 #SBATCH -p long.q
@@ -33,7 +35,7 @@ for chunk in $CHUNKS; do
   y0=${chunk%-*}; y1=${chunk#*-}
   echo; echo "===== chunk $y0-$y1 ($(date)); scratch free $(df -h --output=avail "$RUN_ROOT" | tail -1)"
   $ORCH_PY $SCRIPT_DIR/00_orchestrator.py --data_source era5 --start_level 1 --end_level 4 --worker_python $WORKER_PY \
-    --output_root "$RUN_ROOT" --era5_time_bins "$COUNTS_LONG" --era5_variants "$ERA5_VARIANT" --draws_per_batch 50 \
+    --output_root "$RUN_ROOT" --era5_time_bins "$COUNTS_LONG" --era5_variants "$ERA5_VARIANT" --draws_per_batch ${DRAWS_PER_BATCH:-50} \
     --start_year $y0 --end_year $y1 --allow_existing_era5_outputs 2>&1 | grep -vE "getfattr|^\{'"
   # Every basin-year with storms must have all 100 draw markers
   if ! $ORCH_PY - "$COUNTS_LONG" "$ERA5_VARIANT" $y0 $y1 "$MARKERS" <<'EOF'

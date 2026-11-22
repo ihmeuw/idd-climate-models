@@ -1413,3 +1413,53 @@ E. Follow-ups: IBTrACS deaths file rebuild with tc_risk basins; EP near-coast fo
 - Launch (after archive): RUN_ROOT=/mnt/share/scratch/users/mfiking/era5_tc_risk_run_v4_deg0p25 ERA5_VARIANT=deg0p25 COUNTS_LONG=.../era5_te_bayespoisson_time_bins_1yr_1950_2025_ref1965_2014_gcm_files_clip1_gl7_americas_fix_deg0p25.csv sbatch run_era5_chunked.sbatch; then chain CLIMADA_SOURCE=era5 ERA5_VARIANT=deg0p25_v4 (afterok) with model 4 settings (S1 --memory_gb 56 --max_concurrent ~800, S3 --max_concurrent 330).
 - run_climada_chain.sbatch: STAGE4A_ARGS pass-through added (UNCOMMITTED). Proposed deg0p25_v4 caps: S1 --memory_gb 56 --max_concurrent 1200 (~67 TB), S3 600 (~42 TB avg), 4A 1500 (5G jobs), 4B 1500 (~30 TB). Model 4 reference: S1 800x56G 5.0h, S3 a0 330 cap 14.7h (always at cap), 4A 3.5h, 4B a0 4h.
 - Chain sbatch (UNCOMMITTED): STAGE4A_ARGS + per-level STAGE3_ADMIN0/1_ARGS, STAGE4B_ADMIN0/1_ARGS (after shared args; last --max_concurrent wins). User caps: S1 80 TB (1460 x 56G), S3 a0 80 TB (800, worst case 102G), S3 a1 30 TB (2790, worst 11G), 4A 60 TB (12000 x 5G; above task count), 4B a0 60 TB (3400 at ~18G avg), 4B a1 60 TB (13000 at ~4.5G avg).
+- 2026-11-20 17:41: ERA5 0.25 PRODUCTION launched on a9f4cec: tc_risk chunked Slurm 14541381 (log scratch era5_chunked_14541381.log, chunk 1950-1964 started, 321G free), CLIMADA chain Slurm 14541408 (afterok, deg0p25_v4, caps S1 1460x56G, S3a0 800, S3a1 2790, 4A 12000, 4B a0 3400, a1 13000).
+- IBTrACS reruns DONE 15:53 (official 14206276) / 16:15 (all-agency 14206368). Check NA 2019 official stage3 resp: PAF new/old 0.831 (=1/1.20), population_exposed 1.000.
+- Archive job 14386926: 120/~410 GB at 63 min, ~1.9 GB/min -> done ~20:00-21:00. Then user: rsync -aHn check + rm -rf $RUNS.
+- Run log doc updated rev 23 (IBTrACS Done, ERA5 0.25 v4 Running, threshold Superseded, change log row).
+- IBTrACS old vs new comparison (scratchpad/basincheck/ibtracs_compare.py -> ibtracs_compare_stage3.csv, .log): same files/rows every stage. Stage 3 PAF*pop new/old: official a0 resp 0.830 cvd 0.709, a1 0.833/0.722; all-agency a0 0.831/0.716, a1 0.834/0.728; flat by decade (resp 0.828-0.833, cvd 0.70-0.72); basins resp 0.826-0.839, cvd 0.69-0.75 (NI highest). Row ratios resp p5-p95 0.80-0.86, cvd 0.62-0.83. Exposure: S3 population_exposed and 4B person_storm_hours/exposed differ in <1% rows by <=0.24% (totals equal to 1e-7; max_wind identical) - rounding-level, not from the fix. 4A differs only in processing_time_seconds.
+
+## 2026-11-20 evening — explainer page v11 = "Storms v4 Changes" (same URL KrTTyHkSQuCxC72t7rytip)
+- Restructured by scratchpad/basinpage/v4_parts.py (backup template_v10_backup.html; new content v4_tail.html; figs_v4.py -> figF dot plot by basin, figG ratio vs size; figH RR curves). Rebuild loop now includes FIGF/FIGG/FIGH.
+- Layout: header + 4-part contents nav; Part 1 Bugs found (summary table; Bug 1 = all previous basin/EP content with 20 Nov update callouts; Bug 2 RR; Bug 3 longitude; minor issues table); Part 2 v4 changes table; Part 3 IBTrACS rerun (totals table, 2 figures, checks); Part 4 ERA5 0.25 production (settings, factors, bins) + CMIP6 v4 steps.
+
+## 2026-11-21 — maintenance outage (all jobs cancelled 2026-11-20 18:02, "CANCELLED by 0")
+- Cancelled: archive rsync 14386926 (205/~410 GB copied), ERA5 0.25 v4 tc_risk 14541381 (chunk 1950-1964 partly done), CLIMADA chain 14541408 (never started). IBTrACS reruns had COMPLETED earlier (15:53/16:15) - unaffected.
+- tc_risk state: 2,719 draws done in 1950-1964 (markers = nc files in every folder; newest files 18:01 open fine; no tmp files). Env files still 152 hard links (global step skipped, 17 s). Staged chunk-1 inputs still on scratch (228G free).
+- Resume = resubmit the same tc_risk command (skips finished draws) + chain with afterok on the new job id + archive rsync (resumes). Do NOT rm $RUNS until COPY_DONE.
+- 2026-11-21 13:56 RESUBMITTED: tc_risk 14610912 (log scratch era5_chunked_14610912.log, git a9f4cec, chunk 1950-1964, 228G free), CLIMADA chain 14610914 (afterok:14610912), archive rsync 14610908 (log archive_era5_14610908.log).
+- 2026-11-21 ~14:20 SWITCH to smaller batches: cancelled tc_risk 14610912 + its 210 run_basin tasks + chain 14610914 (archive 14610908 left running). Removed 1 orphan file (1957 EP draw 38, e37.nc, cut mid-write); now 6,398 draws done, files == markers everywhere. run_era5_chunked.sbatch now reads DRAWS_PER_BATCH (default 50) (UNCOMMITTED). Scratch helper era5_stage4_parallel.sh now takes CAP_4A (backup .bak_2026-11-21).
+- Resubmit plan: tc_risk DRAWS_PER_BATCH=10 (all chunks; done draws skipped) -> chain (S1/S2/S3 only kept; stop guard cancels after step 3) + stage4 waiter (era5_stage4_after_s1.sh <chain> deg0p25_v4 era5v4 with CAP_4A=12000 CAP_4B_ADMIN0=3400 CAP_4B_ADMIN1=13000). Model 4 timing: track tasks avg 48 min, 13 TIMEOUT at 3h.
+- 2026-11-21 14:17 RESUBMITTED (batch 10): tc_risk 14611608, chain 14611609 (afterok), stop guard 14611610, stage4 waiter 14611612; old batch-50 assignments file kept as level_4_task_assignments_batch50_2026-11-21.csv. 14:22: track tasks starting (gen-slurm nodes).
+- 2026-11-21 14:36: chunk 1950-1964 DONE (19 min after batch-10 restart): 1050 tasks, avg 4.0 min (incl skip-only), max 14.1 min, 0 timeouts; 10500/53200 markers. Chunk 2 started 14:36 (222G free). Projection: tc_risk done ~17:00-17:30, S1 ~22:00, exposure (4B) ~02-03 Sun, S3 ~09-11 Sun.
+
+### 2026-11-21 15:35 — ERA5 0.25 v4 progress
+- Chunk 3 (1980-1994) done 15:30; chunk 4 (1995-2009) running, scratch free 202G. Chunks take ~25-30 min with DRAWS_PER_BATCH=10.
+- Revised: tc_risk + combine done ~16:45-17:15; chain 14611609 stage 1 starts right after.
+- Background watcher (scratchpad/watch_tc_to_s1.sh) waits for tc_risk end, then chain "===== step 0", reports queue + archive 14610908 status.
+- User away for a few hours; report on return.
+
+### 2026-11-21 16:45 — tc_risk done, stage 1 running, archive copied
+- tc_risk 14611608 finished 16:42:46 (combine exit 0; 11,200 period x basin x draw files; last chunk 112/112 basin-years).
+- Chain 14611609 step 0 (stage 1) started 16:42:48; ~1,000 stage 1 tasks running at 16:45. Stop guard + stage 4 waiter now RUNNING (waiting on log lines).
+- Archive 14610908 printed COPY_DONE. Running rsync -aHn dry-run check (bg bl33l084b); if 0 differences, user runs rm -rf $RUNS in /mnt/share/scratch/users/mfiking.
+- 16:5x archive check: rsync -aHn differences 0; archive 411G at /mnt/team/.../archive/era5_tc_risk_test_runs_2026-11-20; scratch free 247G. Safe for user to rm -rf $RUNS.
+
+### 2026-11-22 12:00 — ERA5 0.25 v4 COMPLETE; analysis started
+- All stages status D: S1 done 20:52 Sat, S2 21:44, S3 a0 06:50 Sun, S3 a1 07:59 (guard cancelled chain before step 4 as planned); 4A 01:04, 4B a0 04:17 (14679290), 4B a1 02:27 (14679291).
+- Outputs: climada/output/*_era5_v4 (stage1/2/3/4a/4b, storm_draw_admin{0,1}_count_v3_era5_v4.parquet).
+- Scoring: added era5_v4 to era5_vs_ibtracs/{compare_era5_ibtracs,three_way_summary,year_to_year_models}.py (backups *_pre_v4.py.bak; old summaries saved as pre_v4_*). Score job 14743126 (log score_era5_v4_14743126.log).
+- NOTE: session scratchpad (/tmp/...) lost basincheck/ and basinpage/ (node /tmp cleanup). Explainer page source must be re-read from the artifact if edited. Keep new analysis in /mnt/share/scratch/users/mfiking/era5_vs_ibtracs/.
+- Headline (v4_basin_exposure.py, v4_basin_decomposition.csv), people exposed 1980-2025 vs all-agency IBTrACS (rerun):
+  GLOBAL 2.37x (m1 2.48, m5 2.49); EP 7.84x (m1 10.97, m5 15.66); NA 2.22x (m1 2.90); WP 2.47x (unchanged); NI 1.51x; SH 5.76x.
+  Storm counts now match IBTrACS (0.98-1.13 by basin); excess = more storms reach land (80% vs 59%) x more people per landfalling storm (1.74x). WP = 73% of global excess.
+- 12:10 scoring 14743126 COMPLETED (6 min). Outputs era5_vs_ibtracs/era5_v4/*, three_way_summary_latest.txt, year_to_year_models_latest.txt (v4 = model 6).
+- KEY: v4 counts = 3 BayesPoisson bins (1950-69, 1970-97, 1998-2025), constant within bin; model 5 actually ran on YEARLY scaled counts (era5_te_scaled_time_bins_1yr_..._gcm_files_clip1_gl7.csv). So v4 year-to-year count/landfall/exposure correlation with IBTrACS ~0 or negative (by design), climatology fine.
+- v4 climatology: exp 2.37x, CVD PAF 2.49x global; cross-country Pearson .93 / Spearman .78 / log .69 (best of 6); top-30 median ratio 2.85x, 8/30 within 0.5-2x; PIT raw below all draws 85% of years; scaled central90 67%; ENSO rho .34 p .02.
+- Possible follow-up (not decided): 0.25 + fixes + americas_fix with yearly scaled counts (file era5_te_scaled_time_bins_1yr_..._americas_fix_deg0p25.csv exists) if year-specific ERA5 validation is wanted.
+
+### 2026-11-22 12:45 — page v12 + run log updated; CMIP6 agenda next
+- Storms v4 page v12 published (same URL KrTTyHkSQuCxC72t7rytip): ERA5 v4 Done, real job IDs/times, model 5 method corrected (yearly counts; v4 binned), new "ERA5 0.25° results" section (facts, fig_v4_exposure.png, decomposition table, model comparison table, implications). Source now DURABLE at /mnt/share/scratch/users/mfiking/storms_v4_page/ (page_v11_live.html read back, make_v12.py -> page_v12.html, fig_v4_exposure.py).
+- Run log doc rev 33: v4 row Done + job IDs + purpose corrected; registry intro "Nine runs", v4 registry row, IBTrACS "Affected by" -> None (rerun 20 Nov); change log rows 2026-11-22 and 2026-11-21.
+- CMIP6 readiness checked: americas_fix counts exist for all 32 model/variant/scenario combos; team volume 24T free of 160T; detect_time_bins.ipynb is bcreiner's (not in repo) but its BayesPoisson (cell 16) and scaling (cells 1-2) are already ported in 00_create_era5_te_bins.py / 00_create_era5_te_counts.py.
+- Uncommitted: run_era5_chunked.sbatch (DRAWS_PER_BATCH), memory.md. Scratch test-run tc_risk folders still present (user to rm after verified archive).
