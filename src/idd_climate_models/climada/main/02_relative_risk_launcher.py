@@ -39,7 +39,7 @@ WORKERS = args.workers or args.cores
 RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
 
 ROOT_PATH = src.INPUT_ROOT
-SAVE_ROOT = src.out("stage2_v3")
+SAVE_ROOT = src.out("stage2")
 
 
 def _stage2_paf_path(
@@ -315,7 +315,7 @@ PREP_DIR = Path(__file__).resolve().parent.parent / "prep"
 COUNT_JOBS = {
     level: (
         PREP_DIR / f"generate_storm_draw_admin{level}_count.py",
-        src.out_file(f"storm_draw_admin{level}_count_v3", ".parquet"),
+        src.out_file(f"storm_draw_admin{level}_count", ".parquet"),
     )
     for level in (0, 1)
 }

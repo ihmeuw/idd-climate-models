@@ -30,7 +30,7 @@ DRAW_BATCHES = [f"{i}-{i}" for i in range(100)]
 
 
 def save_root_for(admin_level: int) -> Path:
-    return src.out(f"stage4a_metadata_v3_admin{admin_level}")
+    return src.out("stage4a_metadata", admin_level)
 
 
 # Grouping: 12 draws per task (MAX_GROUP_RUNTIME_MIN / TASK_RUNTIME_MIN).

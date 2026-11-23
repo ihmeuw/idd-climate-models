@@ -47,7 +47,7 @@ admin_level = args.admin_level
 import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 
 # Constants
-PAF_ROOT = src.out("stage2_v3")
+PAF_ROOT = src.out("stage2")
 GRIDED_POP_PATH = Path("/mnt/team/rapidresponse/pub/population-model/results/2026_05_16/")
 POP_TOTALS_PATH = src.POP_TOTALS_PATH
 STORM_DRAW_TABLE_PATH = src.STORM_DRAW_TABLE_PATH
@@ -58,11 +58,11 @@ ANTIMERIDIAN = LineString([(180, -90), (180, 90)])
 _SHP_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile")
 
 if admin_level == 0:
-    SAVE_ROOT = src.out("stage3_v3_admin0")
+    SAVE_ROOT = src.out("stage3", 0)
     GDF_PATH = _SHP_ROOT / "global_WGS84_admin0.parquet"
     SHP_ROOT_NORMALIZED = _SHP_ROOT / "global_WGS84_admin0_normalized.parquet"
 elif admin_level == 1:
-    SAVE_ROOT = src.out("stage3_v3_admin1")
+    SAVE_ROOT = src.out("stage3", 1)
     GDF_PATH = _SHP_ROOT / "global_WGS84_admin1_0_360.parquet"
     # admin1 is already FHS-filtered so no special-region merging is needed.
     # For NA basin the 0-360 file is normalized to -180..180 at load time.

@@ -32,8 +32,8 @@ RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
 STORM_DRAW_TABLE_PATH = src.STORM_DRAW_TABLE_PATH
 
 if ADMIN_LEVEL == 0:
-    SAVE_ROOT = src.out("stage3_v3_admin0")
-    META_PARQUET = src.out_file("storm_draw_admin0_count_v3", ".parquet")
+    SAVE_ROOT = src.out("stage3", 0)
+    META_PARQUET = src.out_file("storm_draw_admin0_count", ".parquet")
     GENERATE_SCRIPT = Path(__file__).resolve().parent.parent / "prep" / "generate_storm_draw_admin0_count.py"
     # basin: (memory GB, per-job runtime min). Calibrated on the v3 combo-year run
     # (wf 638563, 16,968 tasks, 2026-10-17): memory = 1.1 x peak (GiB); runtime
@@ -48,8 +48,8 @@ if ADMIN_LEVEL == 0:
         "SI": (25, 20), "SP": (18, 15), "WP": (32, 40),
     }
 else:
-    SAVE_ROOT = src.out("stage3_v3_admin1")
-    META_PARQUET = src.out_file("storm_draw_admin1_count_v3", ".parquet")
+    SAVE_ROOT = src.out("stage3", 1)
+    META_PARQUET = src.out_file("storm_draw_admin1_count", ".parquet")
     GENERATE_SCRIPT = Path(__file__).resolve().parent.parent / "prep" / "generate_storm_draw_admin1_count.py"
     # Same calibration on the v3 admin 1 run (wf 638562): peak GiB / old -> new
     # base: AU 3.5 / 6->3, EP 9.8 / 29->20, NA 5.1 / 20->15, NI 7.1 / 20 (kept;

@@ -51,9 +51,9 @@ STORM_DRAW_TABLE_PATH = src.STORM_DRAW_TABLE_PATH
 GDF_PATH = Path(
     "/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/global_WGS84_admin0.parquet"
 )
-PAF_ROOT = src.out("stage2_v3")
-STAGE1_ROOT = src.out("stage1_v3")
-OUTPUT_PATH = src.out_file("storm_draw_admin0_count_v3", ".parquet")
+PAF_ROOT = src.out("stage2")
+STAGE1_ROOT = src.out("stage1")
+OUTPUT_PATH = src.out_file("storm_draw_admin0_count", ".parquet")
 
 NUM_CORES = 64
 

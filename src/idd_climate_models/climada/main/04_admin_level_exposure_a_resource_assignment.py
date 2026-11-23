@@ -41,7 +41,7 @@ ADMIN_LEVEL = args.admin_level
 # Constants
 # ----------------------------------------------------------------------
 CLIMADA_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada")
-SAVE_ROOT = src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}")
+SAVE_ROOT = src.out("stage4a_metadata", ADMIN_LEVEL)
 META_CSV = src.TASKS_CSV
 
 DRAWS = list(range(100))

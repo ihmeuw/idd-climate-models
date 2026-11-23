@@ -36,11 +36,11 @@ ADMIN_LEVEL = args.admin_level
 
 CLIMADA_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada")
 COMPILED_4A_PARQUET = (
-    src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}")
+    src.out("stage4a_metadata", ADMIN_LEVEL)
     / "compiled_admin_level_metadata.parquet"
 )
 
-SAVE_ROOT = src.out(f"stage4b_v3_admin{ADMIN_LEVEL}")
+SAVE_ROOT = src.out("stage4b", ADMIN_LEVEL)
 CONSOLIDATED_DIR = SAVE_ROOT / "_consolidated"
 CONSOLIDATED_PARQUET = CONSOLIDATED_DIR / "storm_exposure_all.parquet"
 PARTS_DIR = CONSOLIDATED_DIR / "parts"

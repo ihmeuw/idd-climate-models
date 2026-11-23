@@ -3,6 +3,11 @@ Which tc_risk track set the CLIMADA stages run on, chosen by the environment var
 Every stage (launchers, mains, the 4A resource assignment, 4B post-processing and the Stage 3 count
 generators in ../prep) reads its inputs and output roots from here.
 
+Output names: the stage scripts pass a version-free stage name (out("stage3", 0)) and this module adds the run's
+tag where the version goes: stage1_v3, stage3_v3_admin0 (CMIP6 v3); stage1_era5_v4, stage3_era5_v4_admin0 (ERA5 v4).
+The finished ERA5 test runs (every variant except deg0p25_v4) keep their original names, the CMIP6 v3 name plus a
+suffix (stage1_v3_era5_fix, stage3_v3_admin0_era5_fix).
+
   cmip6  (default) CMIP6 tc_risk tracks; output roots stage1_v3, stage2_v3, ... (behaviour unchanged).
          The 1965-1969 historical baseline is left out of stages 2-4.
   era5   ERA5 tc_risk tracks (all-agency IBTrACS yearly counts, combined into 5-year files, 1950-2025);
@@ -21,7 +26,8 @@ generators in ../prep) reads its inputs and output roots from here.
          ERA5_VARIANT=deg1p0_fix: model 1 (deg1p0 tracks and draw table) rerun with the 2026-11-20 fixes
          (RR table in m/s, pressure fit on -180..180 longitude): output roots stage1_v3_era5_fix, ...
          ERA5_VARIANT=deg0p25_v4: PRODUCTION ERA5 run paired with CMIP6 v4 (0.25 degree, model 5 method on the
-         corrected basin counts, with the fixes): output roots stage1_v3_era5_v4, ..., 0.25 degree draw table.
+         corrected basin counts, with the fixes): output roots stage1_era5_v4, stage3_era5_v4_admin0, ...,
+         0.25 degree draw table.
 
 Launch a stage for ERA5 with:  CLIMADA_SOURCE=era5 python 0X_..._launcher.py
 """
@@ -43,26 +49,31 @@ if IS_ERA5:
     # ERA5_VARIANT picks the tc_risk resolution: deg1p0 (default) or deg0p25. Each has its own tc_risk run
     # folder, output suffix and storm draw table, so the two never read or write each other's outputs.
     ERA5_VARIANT = os.environ.get("ERA5_VARIANT") or "deg1p0"
-    _ERA5_VARIANTS = {  # variant: (tc_risk run folder in scratch, output suffix, storm draw table)
-        "deg1p0": ("era5_tc_risk_run_ibtracs_all", "_era5", "storm_draw_table_era5.csv"),
-        "deg0p25": ("era5_tc_risk_run_ibtracs_all_deg0p25", "_era5_deg0p25", "storm_draw_table_era5_deg0p25.csv"),
+    # variant: (tc_risk run folder in scratch, output tag, output suffix, storm draw table). The tag takes the
+    # version's place in the stage name; the suffix goes at the end. The finished test runs keep their original
+    # names: tag v3 (the CMIP6 v3 name) plus a suffix.
+    _ERA5_VARIANTS = {
+        "deg1p0": ("era5_tc_risk_run_ibtracs_all", "v3", "_era5", "storm_draw_table_era5.csv"),
+        "deg0p25": ("era5_tc_risk_run_ibtracs_all_deg0p25", "v3", "_era5_deg0p25",
+                    "storm_draw_table_era5_deg0p25.csv"),
         # 1.0 degree tracks with ERA5's own TempestExtremes yearly counts (tc_risk variant folder is still deg1p0)
-        "deg1p0_te": ("era5_tc_risk_run_te", "_era5_te", "storm_draw_table_era5.csv"),
+        "deg1p0_te": ("era5_tc_risk_run_te", "v3", "_era5_te", "storm_draw_table_era5.csv"),
         # 0.25 degree tracks with the same TempestExtremes yearly counts (tc_risk variant folder deg0p25)
-        "deg0p25_te": ("era5_tc_risk_run_te_deg0p25", "_era5_te_deg0p25", "storm_draw_table_era5_deg0p25.csv"),
+        "deg0p25_te": ("era5_tc_risk_run_te_deg0p25", "v3", "_era5_te_deg0p25", "storm_draw_table_era5_deg0p25.csv"),
         # 1.0 degree tracks with TempestExtremes counts scaled to IBTrACS per basin, as the GCM counts are
-        "deg1p0_te_scaled": ("era5_tc_risk_run_te_scaled", "_era5_te_scaled", "storm_draw_table_era5.csv"),
+        "deg1p0_te_scaled": ("era5_tc_risk_run_te_scaled", "v3", "_era5_te_scaled", "storm_draw_table_era5.csv"),
         # Model 1 rerun with the 2026-11-20 fixes (RR table in m/s, pressure fit on -180..180 longitude,
         # time-step exposure hours): same tc_risk tracks and draw table as deg1p0, new output roots
-        "deg1p0_fix": ("era5_tc_risk_run_ibtracs_all", "_era5_fix", "storm_draw_table_era5.csv"),
+        "deg1p0_fix": ("era5_tc_risk_run_ibtracs_all", "v3", "_era5_fix", "storm_draw_table_era5.csv"),
         # PRODUCTION ERA5 (pairs with CMIP6 v4): 0.25 degree tracks with the model 5 method on corrected counts
         # (americas_fix TE counts scaled to IBTrACS with the corrected CMIP6 target, BayesPoisson bins), 2026-11-20
-        # code fixes; environment fields hard-linked from era5_tc_risk_run_ibtracs_all_deg0p25
-        "deg0p25_v4": ("era5_tc_risk_run_v4_deg0p25", "_era5_v4", "storm_draw_table_era5_deg0p25.csv"),
+        # code fixes; environment fields hard-linked from era5_tc_risk_run_ibtracs_all_deg0p25.
+        # Outputs stage1_era5_v4, stage3_era5_v4_admin0, ... (renamed from stage1_v3_era5_v4, ... on 22 Nov 2026)
+        "deg0p25_v4": ("era5_tc_risk_run_v4_deg0p25", "era5_v4", "", "storm_draw_table_era5_deg0p25.csv"),
     }
     if ERA5_VARIANT not in _ERA5_VARIANTS:
         raise ValueError(f"ERA5_VARIANT must be one of {sorted(_ERA5_VARIANTS)}, got {ERA5_VARIANT!r}")
-    _run_folder, _SUFFIX, _draw_table = _ERA5_VARIANTS[ERA5_VARIANT]
+    _run_folder, TAG, _SUFFIX, _draw_table = _ERA5_VARIANTS[ERA5_VARIANT]
     INPUT_ROOT = Path(os.environ.get(
         "ERA5_CLIMADA_INPUT_ROOT",
         f"/mnt/share/scratch/users/mfiking/{_run_folder}/climada_5yr/input/era5"))
@@ -79,20 +90,25 @@ else:
     STORM_DRAW_TABLE_PATH = MODEL_ROOT / "storm_draw_table.csv"
     POP_TOTALS_PATH = MODEL_ROOT / "fhs_population_2023_all_years.parquet"
     BASELINE_BATCH_YEAR = "1965-1969"
+    TAG = "v3"  # CMIP6 output version
     _SUFFIX = ""
     PYTHON = "python"
 
 TASKS_CSV = INPUT_ROOT / "level_4_task_assignments.csv"
 
 
-def out(name: str) -> Path:
-    """Output root for a stage: out('stage1_v3') -> .../climada/output/stage1_v3 (cmip6) or stage1_v3_era5 (era5)."""
-    return OUTPUT_ROOT / f"{name}{_SUFFIX}"
+def out(stage: str, admin_level: int | str | None = None) -> Path:
+    """Output root for a stage, the run's tag in the version's place:
+    out("stage1") -> stage1_v3 (cmip6), stage1_era5_v4 (era5 v4);
+    out("stage3", 0) -> stage3_v3_admin0, stage3_era5_v4_admin0; finished ERA5 test runs: stage3_v3_admin0_era5_fix."""
+    admin = "" if admin_level is None else f"_admin{admin_level}"
+    return OUTPUT_ROOT / f"{stage}_{TAG}{admin}{_SUFFIX}"
 
 
 def out_file(stem: str, ext: str) -> Path:
-    """Output file in the output folder: out_file('storm_draw_admin0_count_v3', '.parquet')."""
-    return OUTPUT_ROOT / f"{stem}{_SUFFIX}{ext}"
+    """Output file in the output folder: out_file("storm_draw_admin0_count", ".parquet") ->
+    storm_draw_admin0_count_v3.parquet (cmip6), storm_draw_admin0_count_era5_v4.parquet (era5 v4)."""
+    return OUTPUT_ROOT / f"{stem}_{TAG}{_SUFFIX}{ext}"
 
 
 def drop_baseline(df: pd.DataFrame, col: str = "batch_year") -> pd.DataFrame:

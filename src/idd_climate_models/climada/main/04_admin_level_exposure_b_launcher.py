@@ -58,11 +58,11 @@ GROUP_RESOURCES = {
 MIN_RUNTIME_MIN = 30
 
 CLIMADA_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada/output")
-SAVE_ROOT = src.out(f"stage4b_v3_admin{ADMIN_LEVEL}")
+SAVE_ROOT = src.out("stage4b", ADMIN_LEVEL)
 SENTINEL_DIR = SAVE_ROOT / "_sentinels"
 MAX_GROUP_RUNTIME_MIN = 360
 GROUPED_PARQUET_DIR = (
-    src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}") / "_workflow_grouped_tasks_4b"
+    src.out("stage4a_metadata", ADMIN_LEVEL) / "_workflow_grouped_tasks_4b"
 )
 
 _GROUP_KEY_COLS = [
@@ -131,7 +131,7 @@ def assign_groups(
 
 # Read resource parquet — keep integer columns numeric for grouping.
 meta_df = pd.read_parquet(
-    src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}") / "resource_estimation_all_storms.parquet"
+    src.out("stage4a_metadata", ADMIN_LEVEL) / "resource_estimation_all_storms.parquet"
 )
 
 meta_df["basin"] = meta_df["basin"].fillna("NA")

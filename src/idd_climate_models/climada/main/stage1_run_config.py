@@ -14,7 +14,7 @@ from pathlib import Path
 
 import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 
-DEFAULT_SAVE_ROOT = src.out("stage1_v3")
+DEFAULT_SAVE_ROOT = src.out("stage1")
 
 # m/s -> knots, same factor add_tc_params uses before estimating pressure.
 MS_TO_KN = 1.943844

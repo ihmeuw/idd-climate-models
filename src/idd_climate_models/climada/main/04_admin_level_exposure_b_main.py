@@ -59,18 +59,18 @@ ADMIN_LEVEL = args.admin_level
 import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 
 # Constants
-ROOT = src.out("stage1_v3")
+ROOT = src.out("stage1")
 GRIDED_POP_PATH = Path("/mnt/team/rapidresponse/pub/population-model/results/2026_05_16/")
 POP_TOTALS_PATH = src.POP_TOTALS_PATH
 
 _SHP_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile")
 
 if ADMIN_LEVEL == 0:
-    SAVE_ROOT = src.out("stage4b_v3_admin0")
+    SAVE_ROOT = src.out("stage4b", 0)
     GDF_PATH = _SHP_ROOT / "global_WGS84_admin0.parquet"
     SHP_ROOT_NORMALIZED = _SHP_ROOT / "global_WGS84_admin0_normalized.parquet"
 elif ADMIN_LEVEL == 1:
-    SAVE_ROOT = src.out("stage4b_v3_admin1")
+    SAVE_ROOT = src.out("stage4b", 1)
     GDF_PATH = _SHP_ROOT / "global_WGS84_admin1_0_360.parquet"
     SHP_ROOT_NORMALIZED = _SHP_ROOT / "global_WGS84_admin1_0_360.parquet"
 else:

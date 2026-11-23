@@ -36,16 +36,25 @@ differences** below.
 
 ## Output versions
 
-Every pipeline output root carries a version suffix so a rerun never reads or
-resumes from an older run's files. Bump the suffix in all 14 pipeline
-scripts (stages 1–4, launchers, the two Stage 3 metadata generators, the 4A
-resource-assignment step and the 4B post-processing step) to start a new
-version.
+Every pipeline output root carries a version tag so a rerun never reads or
+resumes from an older run's files. The scripts pass version-free stage names
+(`src.out("stage3", 0)`, `src.out_file("storm_draw_admin0_count", ".parquet")`)
+and `main/source_config.py` adds the tag where the version goes: `TAG = "v3"`
+for CMIP6 gives `stage1_v3`, `stage3_v3_admin0`. To start a new CMIP6 version,
+change `TAG` there (since 22 Nov 2026; before that the version was written
+into all 14 pipeline scripts).
+
+ERA5 runs (`CLIMADA_SOURCE=era5`) take their tag from `ERA5_VARIANT`. The
+production run `deg0p25_v4` writes `stage1_era5_v4`, `stage1_era5_v4_log`,
+`stage3_era5_v4_admin0`, `storm_draw_admin0_count_era5_v4.parquet`, and so on
+(renamed from `stage1_v3_era5_v4`, … on 22 Nov 2026). The finished ERA5 test
+runs keep their original names, the CMIP6 v3 name plus a suffix
+(`stage1_v3_era5_fix`, `stage3_v3_admin0_era5_fix`).
 
 | Version | Produced | Code | Status |
 |---|---|---|---|
 | **v3** | not yet run | current scripts (includes the 2026-10-08 review fixes: Stage 1 grid fix and draw markers, failure handling in stages 1–4, antimeridian and population-window fixes, post-processing manifest) | **current**; every section below describes v3 paths |
-| v2 | Mar–Jun 2026 | earlier scripts (see each stage's **Provenance** subsection) | production data on disk; affected by the Stage 1 grid-stretch bug, so superseded by v3 |
+| v2 | Mar–Jun 2026 | earlier scripts (see each stage's **Provenance** subsection) | affected by the Stage 1 grid-stretch bug, so superseded by v3; being deleted from 22 Nov 2026 (throttled Slurm delete) |
 
 v3 locations under `/mnt/team/rapidresponse/pub/tropical-storms/climada/output/`:
 

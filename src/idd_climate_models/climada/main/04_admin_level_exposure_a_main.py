@@ -62,8 +62,8 @@ ADMIN_LEVEL = args.admin_level
 import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 
 # Constants
-ROOT = src.out("stage1_v3")
-SAVE_ROOT = src.out(f"stage4a_metadata_v3_admin{ADMIN_LEVEL}")
+ROOT = src.out("stage1")
+SAVE_ROOT = src.out("stage4a_metadata", ADMIN_LEVEL)
 
 GDF_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/data/global_shapefile/")
 GRIDED_POP_PATH = Path("/mnt/team/rapidresponse/pub/population-model/results/2026_05_16/")

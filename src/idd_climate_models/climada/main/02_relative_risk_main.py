@@ -21,8 +21,8 @@ from rasterra import RasterArray  # type: ignore
 import source_config as src  # CLIMADA_SOURCE: cmip6 (default) or era5
 
 # Constants
-ROOT_PATH = src.out("stage1_v3")
-SAVE_ROOT = src.out("stage2_v3")
+ROOT_PATH = src.out("stage1")
+SAVE_ROOT = src.out("stage2")
 STORM_DRAW_TABLE_PATH = src.STORM_DRAW_TABLE_PATH
 # Causes in storm_draw_table.csv; each storm draw has one RR sample per cause.
 RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
