@@ -28,6 +28,8 @@ suffix (stage1_v3_era5_fix, stage3_v3_admin0_era5_fix).
          ERA5_VARIANT=deg0p25_v4: PRODUCTION ERA5 run paired with CMIP6 v4 (0.25 degree, model 5 method on the
          corrected basin counts, with the fixes): output roots stage1_era5_v4, stage3_era5_v4_admin0, ...,
          0.25 degree draw table.
+         ERA5_VARIANT=deg0p25_v4_yearly: the same with yearly scaled counts instead of BayesPoisson bins:
+         output roots stage1_era5_v4_yearly, stage3_era5_v4_yearly_admin0, ...
 
 Launch a stage for ERA5 with:  CLIMADA_SOURCE=era5 python 0X_..._launcher.py
 """
@@ -70,6 +72,10 @@ if IS_ERA5:
         # code fixes; environment fields hard-linked from era5_tc_risk_run_ibtracs_all_deg0p25.
         # Outputs stage1_era5_v4, stage3_era5_v4_admin0, ... (renamed from stage1_v3_era5_v4, ... on 22 Nov 2026)
         "deg0p25_v4": ("era5_tc_risk_run_v4_deg0p25", "era5_v4", "", "storm_draw_table_era5_deg0p25.csv"),
+        # v4 with YEARLY counts (each year its own scaled count, as model 5) instead of the three BayesPoisson bins,
+        # for year-by-year comparison with IBTrACS; same tracks setup, draw table and environment fields as v4
+        "deg0p25_v4_yearly": ("era5_tc_risk_run_v4_yearly_deg0p25", "era5_v4_yearly", "",
+                              "storm_draw_table_era5_deg0p25.csv"),
     }
     if ERA5_VARIANT not in _ERA5_VARIANTS:
         raise ValueError(f"ERA5_VARIANT must be one of {sorted(_ERA5_VARIANTS)}, got {ERA5_VARIANT!r}")
