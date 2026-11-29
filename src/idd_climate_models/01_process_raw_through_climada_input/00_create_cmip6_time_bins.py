@@ -29,9 +29,24 @@ Writes (create-only) to --out_dir, with v3's file names so the pipeline only nee
   periods_vs_v3.csv (not with --validate)     every v4 period against v3's: same years in v3 (tc_risk environment
                                               fields reusable), int counts per basin changed; plus v3 periods v4 drops
 
+Method fixes (off by default; --fixed turns on all three). From the review "Three issues in the CMIP6 time bins"
+(2026-11-22); they are proposals, not yet the agreed method:
+  --missing_years missing  a year with no rows in a count file (1965-1969 in the seven historical files that start in
+                           1970; 2018 in EC-Earth3 ssp585) is missing, not 0 floored to 1. Factors sum IBTrACS and
+                           GCM counts over the reference years the run has data for; the series and its bins use only
+                           years with data, then each bin is stretched over the gap years next to it (the first bin back
+                           to 1965), so the periods still cover 1965-2014 and 2015-2100
+  --floor bin              no floor on yearly counts: factor = IBTrACS sum / raw sum, and the floor (--clip, GL --gl_clip)
+                           applies to each bin's final count
+  --breaks_on raw          BayesPoisson finds the breaks on the unscaled counts; each bin's mean is then the mean of the
+                           scaled series (unscaled x factor) over the bin
+  With any fix on, the historical 1965-1969 batch (CLIMADA's baseline, dropped by source_config.drop_baseline) is kept
+  as its own period, as in v3; the rest of each bin is split into periods of at most --max_bin years.
+
 Run (climada_env):
   python 00_create_cmip6_time_bins.py --validate --out_dir <empty scratch folder>
   python 00_create_cmip6_time_bins.py --counts_suffix americas_fix --out_dir /mnt/team/rapidresponse/pub/tropical-storms/storm_counts/cmip6_v4
+  python 00_create_cmip6_time_bins.py --counts_suffix americas_fix --fixed --out_dir <empty folder>
 """
 import argparse
 import glob
@@ -97,8 +112,10 @@ def year_table(df, value, years):
     return t.fillna(0).astype(int)
 
 
-def scale(files, ref_years, clip, gl_clip):
-    """Scaled yearly series in the v3 combined_complete_data layout, plus the factor table."""
+def scale(files, ref_years, clip, gl_clip, missing_as_missing=False, floor_years=True):
+    """Scaled yearly series in the v3 combined_complete_data layout, plus the factor table.
+    missing_as_missing: years with no rows in a count file are left out (v3: 0, then floored).
+    floor_years: floor each basin-year before scaling (v3); off = scale the raw counts."""
     raw, ib_parts = {}, []
     for (m, v, s), f in files.items():
         t = rd(f)
@@ -107,28 +124,43 @@ def scale(files, ref_years, clip, gl_clip):
         y0, y1 = HIST_YEARS if s == "historical" else SSP_YEARS
         if t.year.min() < y0 or t.year.max() > y1:
             raise SystemExit(f"{f}: years {t.year.min()}-{t.year.max()} fall outside {y0}-{y1}")
-        raw[(m, v, s)] = year_table(t, "storm_count", list(range(y0, y1 + 1)))
+        yt = year_table(t, "storm_count", list(range(y0, y1 + 1)))
+        if missing_as_missing:
+            gaps = sorted(set(yt.index) - set(t.year))
+            yt = yt.drop(index=gaps)
+            if gaps:
+                print(f"  {m} {v} {s}: {len(gaps)} years without data treated as missing: "
+                      f"{gaps if len(gaps) <= 6 else f'{gaps[0]}-{gaps[-1]}'}")
+        raw[(m, v, s)] = yt
         if s == "historical":
             ib_parts.append(t[["year", "basin", "ibtracs_count"]])
     hist_years = list(range(HIST_YEARS[0], HIST_YEARS[1] + 1))
     ib = pd.concat(ib_parts).groupby(["year", "basin"]).ibtracs_count.max().reset_index()
     ib = year_table(ib, "ibtracs_count", hist_years)
-    ref = list(range(ref_years[0], ref_years[1] + 1))
+    ref_all = list(range(ref_years[0], ref_years[1] + 1))
 
     floored = {}
     for k, t in raw.items():
-        fl = t.clip(lower=clip)
-        fl["GL"] = t["GL"].clip(lower=gl_clip)
+        if floor_years:
+            fl = t.clip(lower=clip)
+            fl["GL"] = t["GL"].clip(lower=gl_clip)
+        else:
+            fl = t.copy()
         floored[k] = fl
     mult = []
     for (m, v, s), fl in floored.items():
         if s != "historical":
             continue
+        ref = [y for y in ref_all if y in fl.index]  # the reference years this run has data for (v3: all of them)
         for b in B8:
-            mult.append({"model": m, "variant": v, "basin": b, "ibtracs_ref_sum": int(ib.loc[ref, b].sum()),
-                         "te_ref_sum": int(fl.loc[ref, b].sum())})
+            mult.append({"model": m, "variant": v, "basin": b, "ref_years": f"{ref[0]}-{ref[-1]}" if ref else "",
+                         "ibtracs_ref_sum": int(ib.loc[ref, b].sum()), "te_ref_sum": int(fl.loc[ref, b].sum())})
     mult = pd.DataFrame(mult)
+    if (mult.te_ref_sum == 0).any():
+        raise SystemExit(f"zero GCM storms over the reference years, no factor:\n{mult[mult.te_ref_sum == 0]}")
     mult["factor"] = mult.ibtracs_ref_sum / mult.te_ref_sum
+    if not missing_as_missing:
+        mult = mult.drop(columns="ref_years")  # v3 layout
     fac = mult.set_index(["model", "variant", "basin"]).factor
 
     rows = []
@@ -154,12 +186,46 @@ def make_bins(combined, min_size, max_size):
     return long_df, _bins.to_wide(long_df, KEYS)
 
 
-def split_rows(df, max_bin):
-    """get_time_bins_path's split: each row longer than max_bin becomes rows of <= max_bin years, other fields kept."""
+def make_bins_fixed(combined, min_size, max_size, breaks_on, floor_bins, clip, gl_clip):
+    """Bins with the method fixes. Breaks from BayesPoisson on unscaled_storms (breaks_on='raw') or scaled_basin
+    ('scaled'), over the years with data; each bin's mean and MAE from the scaled series over its data years; bins
+    then stretched over neighbouring gap years so they tile the scenario's full year range; floor_bins floors each
+    bin's mean and int count at clip (GL gl_clip). Same long rows as bin_rows."""
+    col = "unscaled_storms" if breaks_on == "raw" else "scaled_basin"
+    rows = []
+    for (m, v, s), g in combined.groupby(KEYS, sort=True):
+        y0, y1 = HIST_YEARS if s == "historical" else SSP_YEARS
+        piv = g.pivot(index="year", columns="basin", values=col).sort_index().astype(float)
+        sc = g.pivot(index="year", columns="basin", values="scaled_basin").sort_index().astype(float)
+        det = _bins.BayesPoissonBinner(piv, min_size=min_size, max_size=max_size)
+        bins = det._compute_fit_metrics(det.run_bayes_poisson())["bins"]
+        starts = [y0] + [int(b["start_year"]) for b in bins[1:]]
+        ends = [st - 1 for st in starts[1:]] + [y1]  # each bin runs to the year before the next starts
+        for i, b in enumerate(bins):
+            seg = sc.loc[int(b["start_year"]):int(b["end_year"])]
+            for basin in sc.columns:
+                mean = float(seg[basin].mean())
+                mae = float((seg[basin] - mean).abs().mean())
+                if floor_bins:
+                    mean = max(mean, gl_clip if basin == "GL" else clip)
+                rows.append({"model": m, "variant": v, "scenario": s, "method": _bins.METHOD, "bin_idx": i,
+                             "start_year": starts[i], "end_year": ends[i], "bin_size": ends[i] - starts[i] + 1,
+                             "basin": basin, "mean_storms": round(mean, 3), "int_storms": int(round(mean)),
+                             "mae": round(mae, 3)})
+    long_df = pd.DataFrame(rows)
+    return long_df, _bins.to_wide(long_df, KEYS)
+
+
+def split_rows(df, max_bin, keep_baseline=False):
+    """get_time_bins_path's split: each row longer than max_bin becomes rows of <= max_bin years, other fields kept.
+    keep_baseline: a historical row starting in 1965 always gives a 1965-1969 period (CLIMADA's baseline batch)."""
     out = []
     for r in df.to_dict("records"):
-        spans = ([(r["start_year"], r["end_year"])] if r["end_year"] - r["start_year"] + 1 <= max_bin
-                 else split_period(int(r["start_year"]), int(r["end_year"]), max_bin))
+        a0, b0 = int(r["start_year"]), int(r["end_year"])
+        if keep_baseline and r["scenario"] == "historical" and a0 == HIST_YEARS[0] and b0 > a0 + 4:
+            spans = [(a0, a0 + 4)] + ([(a0 + 5, b0)] if b0 - a0 - 4 <= max_bin else split_period(a0 + 5, b0, max_bin))
+        else:
+            spans = [(a0, b0)] if b0 - a0 + 1 <= max_bin else split_period(a0, b0, max_bin)
         out += [{**r, "start_year": a, "end_year": b} for a, b in spans]
     return pd.DataFrame(out, columns=df.columns)
 
@@ -212,15 +278,36 @@ def main():
     ap.add_argument("--min_size", type=int, default=_bins.MIN_SIZE)
     ap.add_argument("--max_size", type=int, default=_bins.MAX_SIZE)
     ap.add_argument("--max_bin", type=int, default=5)
+    ap.add_argument("--missing_years", choices=["zero", "missing"], default="zero",
+                    help="years with no rows in a count file: 0 storms (v3) or missing")
+    ap.add_argument("--floor", choices=["year", "bin"], default="year",
+                    help="apply --clip/--gl_clip to each basin-year before scaling (v3) or to each bin's final count")
+    ap.add_argument("--breaks_on", choices=["scaled", "raw"], default="scaled",
+                    help="series BayesPoisson finds the breaks on: scaled (v3) or unscaled counts")
+    ap.add_argument("--fixed", action="store_true", help="all three fixes: --missing_years missing --floor bin "
+                                                         "--breaks_on raw")
     args = ap.parse_args()
+    if args.fixed:
+        args.missing_years, args.floor, args.breaks_on = "missing", "bin", "raw"
+    v3_method = (args.missing_years, args.floor, args.breaks_on) == ("zero", "year", "scaled")
     if args.validate and args.counts_suffix:
         ap.error("--validate rebuilds v3, which used the original counts: leave --counts_suffix empty")
+    if args.validate and not v3_method:
+        ap.error("--validate rebuilds v3: leave the method fixes off")
     print(f"Settings: counts suffix '{args.counts_suffix}', reference {args.ref_years[0]}-{args.ref_years[1]}, floor "
           f"{args.clip} (GL {args.gl_clip}), bins {args.min_size}-{args.max_size} years, periods <= {args.max_bin} years")
+    print(f"Method: missing years {args.missing_years}, floor per {args.floor}, breaks on {args.breaks_on} counts"
+          f"{' (v3 method)' if v3_method else ''}")
 
-    combined, mult = scale(find_count_files(args.counts_suffix), args.ref_years, args.clip, args.gl_clip)
-    long_df, wide_df = make_bins(combined, args.min_size, args.max_size)
-    long5, wide5 = split_rows(long_df, args.max_bin), split_rows(wide_df, args.max_bin)
+    combined, mult = scale(find_count_files(args.counts_suffix), args.ref_years, args.clip, args.gl_clip,
+                           missing_as_missing=args.missing_years == "missing", floor_years=args.floor == "year")
+    if v3_method:
+        long_df, wide_df = make_bins(combined, args.min_size, args.max_size)
+    else:
+        long_df, wide_df = make_bins_fixed(combined, args.min_size, args.max_size, args.breaks_on,
+                                           args.floor == "bin", args.clip, args.gl_clip)
+    long5 = split_rows(long_df, args.max_bin, keep_baseline=not v3_method)
+    wide5 = split_rows(wide_df, args.max_bin, keep_baseline=not v3_method)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     write_new(combined, args.out_dir / "combined_complete_data.csv")
