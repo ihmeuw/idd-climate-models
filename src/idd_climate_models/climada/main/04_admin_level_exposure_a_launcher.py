@@ -26,7 +26,7 @@ ADMIN_LEVELS = list(dict.fromkeys(args.admin_levels))
 # False — submit all draws; each worker's check_if_draw_is_complete handles
 #         resume. Use when NFS is under heavy load or for a forced fresh run.
 CHECK_COMPLETION = False
-DRAW_BATCHES = [f"{i}-{i}" for i in range(100)]
+DRAW_BATCHES = [f"{i}-{i}" for i in range(src.N_DRAWS)]
 
 
 def save_root_for(admin_level: int) -> Path:

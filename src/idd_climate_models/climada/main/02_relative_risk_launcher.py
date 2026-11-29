@@ -213,13 +213,13 @@ if args.pilot:
     print(f"PILOT: {len(remaining)} combos (by basin: {remaining['basin'].value_counts().to_dict()}; "
           f"by model: {remaining['source_id'].value_counts().to_dict()})")
 
-# Each task reads all 100 stage 1 draws of its combo (N_DRAWS in the main),
+# Each task reads all src.N_DRAWS stage 1 draws of its combo (N_DRAWS in the main),
 # and a missing stage 1 store reads as "no storms", so refuse to submit until
 # stage 1 has finished every one of them.
 require_stage1_complete({
     (*combo, draw)
     for combo in remaining[COMBO_COLS].itertuples(index=False, name=None)
-    for draw in range(100)
+    for draw in range(src.N_DRAWS)
 })
 
 

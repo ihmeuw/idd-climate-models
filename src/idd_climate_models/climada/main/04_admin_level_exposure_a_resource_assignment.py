@@ -44,7 +44,7 @@ CLIMADA_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms/climada")
 SAVE_ROOT = src.out("stage4a_metadata", ADMIN_LEVEL)
 META_CSV = src.TASKS_CSV
 
-DRAWS = list(range(100))
+DRAWS = list(range(src.N_DRAWS))
 BASELINE_BATCH_YEAR = src.BASELINE_BATCH_YEAR  # historical baseline (cmip6); excluded from stage 4
 
 PIXEL_SIZE_M = 100

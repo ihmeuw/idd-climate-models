@@ -31,6 +31,13 @@ suffix (stage1_v3_era5_fix, stage3_v3_admin0_era5_fix).
          ERA5_VARIANT=deg0p25_v4_yearly: the same with yearly scaled counts instead of BayesPoisson bins:
          output roots stage1_era5_v4_yearly, stage3_era5_v4_yearly_admin0, ...
 
+  cmip6 with CMIP6_VARIANT=fixbins_10draw: 10-draw CMIP6 test run (branch feature/mfiking/cmip6_10draw_bins_test,
+         2026-11-24) on the time bins with the three proposed fixes (00_create_cmip6_time_bins.py --fixed);
+         inputs from tropical-storms/cmip6_10draw_bins_test/climada/input/cmip6, outputs stage1_cmip6_fixbins_10draw,
+         stage3_cmip6_fixbins_10draw_admin0, ...; same storm draw table, each storm draw the mean of 10 tc_risk draws.
+
+N_DRAWS is the number of tc_risk draws per basin-period the stages expect (100, or 10 for the test run).
+
 Launch a stage for ERA5 with:  CLIMADA_SOURCE=era5 python 0X_..._launcher.py
 """
 import os
@@ -91,14 +98,25 @@ if IS_ERA5:
         f" ERA5_VARIANT={ERA5_VARIANT}" if ERA5_VARIANT != "deg1p0" else "") + (
         f" ERA5_CLIMADA_INPUT_ROOT={os.environ['ERA5_CLIMADA_INPUT_ROOT']}"
         if "ERA5_CLIMADA_INPUT_ROOT" in os.environ else "") + " python"
+    N_DRAWS = 100
 else:
-    INPUT_ROOT = CLIMADA_ROOT / "input" / "cmip6"
+    # CMIP6_VARIANT: v3 (default, the production run) or fixbins_10draw (test run, see the docstring)
+    CMIP6_VARIANT = os.environ.get("CMIP6_VARIANT") or "v3"
+    _CMIP6_VARIANTS = {
+        # variant: (input root, output tag, tc_risk draws per basin-period)
+        "v3": (CLIMADA_ROOT / "input" / "cmip6", "v3", 100),
+        "fixbins_10draw": (MODEL_ROOT / "cmip6_10draw_bins_test" / "climada" / "input" / "cmip6",
+                           "cmip6_fixbins_10draw", 10),
+    }
+    if CMIP6_VARIANT not in _CMIP6_VARIANTS:
+        raise ValueError(f"CMIP6_VARIANT must be one of {sorted(_CMIP6_VARIANTS)}, got {CMIP6_VARIANT!r}")
+    INPUT_ROOT, TAG, N_DRAWS = _CMIP6_VARIANTS[CMIP6_VARIANT]
     STORM_DRAW_TABLE_PATH = MODEL_ROOT / "storm_draw_table.csv"
     POP_TOTALS_PATH = MODEL_ROOT / "fhs_population_2023_all_years.parquet"
     BASELINE_BATCH_YEAR = "1965-1969"
-    TAG = "v3"  # CMIP6 output version
     _SUFFIX = ""
-    PYTHON = "python"
+    # v3 task commands stay exactly as before (no CMIP6_VARIANT), so its jobmon resumes still match
+    PYTHON = "python" if CMIP6_VARIANT == "v3" else f"env CMIP6_VARIANT={CMIP6_VARIANT} python"
 
 TASKS_CSV = INPUT_ROOT / "level_4_task_assignments.csv"
 

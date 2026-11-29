@@ -51,7 +51,7 @@ if subprocess.run([_python, "-c", "import climada"], capture_output=True).return
     raise SystemExit(f"❌ `python` here ({_python}) cannot import climada. Activate climada_env and rerun.")
 print(f"Tasks will run with {_python}")
 
-DRAWS_TOTAL = 100
+DRAWS_TOTAL = src.N_DRAWS  # tc_risk draws per basin-period (100; 10 for the CMIP6 test run)
 DRAWS_PER_BATCH = args.draws_per_batch
 DRAW_BATCHES = [
     f"{i}-{min(i + DRAWS_PER_BATCH, DRAWS_TOTAL) - 1}"

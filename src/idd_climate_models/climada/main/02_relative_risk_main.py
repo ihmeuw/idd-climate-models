@@ -26,7 +26,7 @@ SAVE_ROOT = src.out("stage2")
 STORM_DRAW_TABLE_PATH = src.STORM_DRAW_TABLE_PATH
 # Causes in storm_draw_table.csv; each storm draw has one RR sample per cause.
 RELATIVE_RISKS = ["indirect_resp_draw", "indirect_cvd_draw"]
-N_DRAWS = 100  # stage 1 draws per combo; each output is their mean
+N_DRAWS = src.N_DRAWS  # stage 1 draws per combo (100; 10 for the CMIP6 test run); each output is their mean
 
 # Fixed impact duration per storm-affected pixel (days), expressed as a
 # year-fraction for the PAF formula: PAF = (RR - 1) / RR * (days / 365).
