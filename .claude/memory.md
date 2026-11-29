@@ -1503,3 +1503,261 @@ E. Follow-ups: IBTrACS deaths file rebuild with tc_risk basins; EP near-coast fo
 - 18:09 user renamed all 11 v4 outputs and released chain 14775796. Result: stage 1 launcher used stage1_era5_v4 + stage1_era5_v4_log, "Completion scan: 2240 / 2240 batches already done; 0 to submit", then jobmon "empty dag cannot be bound" -> launcher exit 1 -> chain FAILED at step 0 (pre-existing: launchers 01/02/03 bind even with 0 tasks; 04a guards). 97 stop job exited clean; 98 stage4 exited "stage 4 not started". Nothing recomputed. All 11 v4 paths exist under new code (era5/deg0p25_v4).
 - Page republished v13 (page_v12.html edited directly: "outputs stage*_era5_v4 (renamed from stage*_v3_era5_v4 on 22 Nov)"; make_v12.py NOT updated). Run log rev 34: outputs bullet (.289) explains naming, registry v4 cell (.8070) `stage*_era5_v4*`, new change-log row (.9072) for the duplicate launch, rename, deletes.
 - Open: offer commit (source_config naming + 13 call-site files + STAGES.md + 00_create_cmip6_time_bins.py); optional launcher fix (exit 0 when 0 tasks) so resubmitted chains pass finished stages; v4 bins draft review -> storm_counts/cmip6_v4/.
+
+### 2026-11-22 ~18:25 — committed; next launch = CMIP6 v4 tc_risk
+- Commits: 4d044aa (00_create_cmip6_time_bins.py), 74bc166 (naming: TAG in source_config, 13 call-site files, STAGES.md, memory). Not pushed.
+- Next launch is CMIP6 v4 tc_risk; blockers: (1) user review of v4 bins draft (scratch cmip6_v4_bins/v4_draft) -> write create-only to storm_counts/cmip6_v4/; (2) code: CMIP6 time bins are hard-coded in constants.TIME_BINS_DF_PATH/WIDE (loaders take max_bin_5 from the same folder) -> add a switch like ERA5's (env/--cmip6_time_bins); orchestrator has --output_root (set_output_root) -> new root so v3 tracks stay; (3) reuse env fields for the 317 same-year periods (hard links, as ERA5 v4 did), environment step for 210 new periods; (4) CLIMADA: source_config CMIP6 TAG/INPUT_ROOT need a v4 option. Team volume 136/160 TB used (24 TB free) at 18:20.
+
+### 2026-11-22 ~18:45 — v4 bins review with user (review_v4_draft.py + _output.txt in scratch cmip6_v4_bins/)
+- User will launch the env step themselves, but it must wait for approved bins (new periods depend on breaks).
+- Findings: totals/targets as expected (NA 352->600, EP 1051->803, AU 582->507, SP 158->233; others same). Future change (2081-2100 / 1965-2014) ~unchanged vs v3. Breaks moved in 23/32 runs (breaks shared across basins). Periods: 317 same / 210 new / 207 dropped.
+- ISSUE 1 (inherited from v3): 7 of 8 historical runs have no GCM data 1965-1969 (files start 1970; zero-filled then floored to 1). First bin 1965-1974 mixes 5 floor years -> 1970-74 counts ~0.6x the real GCM level in every basin (GL 52.7 vs 86.5/yr; NA 0.89). Factors use 50 IBTrACS years vs 45 GCM years: off by 0.89-1.12 by basin. MPI-ESM1-2-HR has 1965-69 data.
+- ISSUE 2 (method): NA floor (raw GCM NA ~1.2/yr, 37% of model-years floored; CMCC 66%, MPI 56%) mutes the NA climate signal: e.g. CMCC ssp126 raw 2.41x -> floored 1.29x; MRI r1 ssp585 0.30 -> 0.54. NI/SP mild. ERA5 v4 floor never binds (0% years; NA raw 7.1/yr), so a CMIP6 method change keeps the ERA5 pairing.
+- Proposed fixes (await user decision): (1) treat years without a GCM file as missing (series and reference sums start at the file's first year); (2) scale raw counts, floor only the binned count. Both move breaks -> new period list.
+- ~18:55 user asked what causes the bin change / what bins are based on. break_drivers.py (+_output.txt) in scratch cmip6_v4_bins: per-basin Poisson LL gain of v4 breaks over v3 breaks on v4 counts, 23 moved runs: NA +167.1 of +182.9 total (top basin in 19/23), SP +28.4, EP -13.8; unchanged basins -5.4. Cause: binner fits Poisson to SCALED counts, so a basin's pull ~ its factor; NA factor 5.66 -> 7.75 mean. Example MRI r5 ssp126: NA raw 3.15/yr (2015-27) vs 0.93/yr (2028-41) x factor 6.9 -> new bin; on raw counts NA gain ~6 LL, below the ~26 per extra bin BIC threshold. Proposal: detect breaks on raw counts, scale bin means after (also fixes floor muting); check ERA5 v4 breaks under that method before adopting.
+- ~19:10 verified the 3 issues are in bcreiner's notebook (/mnt/share/homes/bcreiner/repos/idd-climate-models/notebooks/detect_time_bins.ipynb), not our translation: cell 2 reindex(1965-2014, fill_value=0) then clip(lower=1) "AFTER zero-filling", multiplier over all 50 yrs; cell 17/20 bins on scaled_basin (also ran scaled_global; never raw). On-disk v3: 7 count files start 1970 (MPI 1965); v3 combined CMCC WP 1965-69 raw 0 -> scaled 2.7/yr (real ~22-35); v3 first bins 1965-1974 x7, MPI 1965-1988; v3 NA floored 53% of model-years (raw 0.74/yr). Issue 1 = bug; 2 and 3 = design choices (old_time_bins_unclipped.csv exists -> clipping was deliberate).
+- ERA5 v4 vs the issues: no missing years, floor never binds; breaks on raw counts 1950-69/1970-95/1996-2025 vs on disk 1950-69/1970-97/1998-2025 (2-yr shift).
+- ~19:25 user: ERA5 binning method was NOT changed (same v3 code on scaled counts; raw-count run was a test only). Decision: bcreiner makes the bin-method changes. Wrote doc "Three issues in the CMIP6 time bins" for bcreiner: https://claude.ai/artifact/4MAj9r74h13TUPTn8PR7Tv (Claude Docs project 1b1c4924-8612-4b3e-91c5-3eaface295b1, body node 2df4f8c7-25a5, rev 7): how found, issues 1-3 (cause/effect/fix + numbers), asks (which fixes; rebin ERA5?), file paths. Private until the user shares it. CMIP6 v4 on hold pending bcreiner.
+- ~19:50 bcreiner's ERA5 question answered at count level: era5_vs_ibtracs/count_correlation.py (+_output.txt, count_correlation_era5.csv, _gcm.csv). ERA5 americas_fix raw TE counts vs all-agency IBTrACS (tc_risk basin masks), 1980-2025 detrended r: NA .85, SP .80, WP .76, AU .72, EP .65, SI .56, GL .45, NI .36 (all p<.02); 1950-2025 GL .45, NA .77. ERA5 level 75 vs 88/yr. GCM historical (1970-2014): mean detrended r -0.03, 58% negative, 4/64 p<.05 (chance) -> free-running GCMs not expected to match years. v4 binned can't carry year signal downstream (model 5 yearly: counts +.44, landfalls +.24).
+- User wants the bins message as a self-contained Slack message (no doc link). Figures: /mnt/share/scratch/users/mfiking/cmip6_v4_bins/figs/fig1_missing_years.png (v3 CMCC GL: bin 57 vs real 95), fig2_na_floor_and_breaks.png (NA ssp585 raw vs floored; LL gain by basin); script make_figs.py. Issue 1: count files list explicit zeros within coverage, so the 1965-69 fill looks unintended, but 1965-69 is CLIMADA's baseline batch -> asked bcreiner if deliberate. Doc artifact 4MAj9r74h13TUPTn8PR7Tv kept (not sent).
+- ~20:05 reviewed /mnt/share/homes/mfiking/downloads/bcreiner_propmpt.txt: CMIP6-only orientation ("not a task"); says NOTHING about ERA5 (bins or yearly). Our 20 Nov production plan (memory "production run decisions") wrote "model 5 approach + BayesPoisson bins" though model 5 ran YEARLY (9 Nov user decision: yearly = the one change; bins only for a model 5b that never ran) -> v4 binned was our plan, mislabelled, caught after the run. bcreiner's goal (year-by-year match to truth, extend pre-IBTrACS) needs YEARLY counts -> recommend 0.25 yearly variant (era5_te_scaled_time_bins_1yr_..._americas_fix_deg0p25.csv exists).
+- Prompt + bcreiner STATUS.md 2026-09-23 already note the 1965-69 padding shifts multipliers up to +-12%; prompt says missing rows mean zero (zero-fill deliberate). So issue 1's NEW part is the first-bin effect (1970-74 at ~0.6x). Slack message issue 1 revised accordingly. Prompt also: don't change clip/YEAR_RANGES/min/max/scaling/method on own judgment -> report and wait (matches plan).
+
+### 2026-11-22 ~20:45 — ERA5 0.25 YEARLY run prepared (user to launch); CLIMADA target < 12 h
+- v4 CLIMADA timing (sacct): S1 4h08 (2447 attempts, 207 TIMEOUT at rt130/rt90 tiers; max 196 min; peak 1063 running; RSS max 40G of 56G); S2 51m (60 OOM at 4G, RSS max 8.5G); S3 a0 9h05 (cap 800; 66G tier tasks up to 384 min, 102G tier RSS max 91G; started late); S3 a1 1h08 (after a0); 4A a0 3h14 (117 TIMEOUT, 120m hard-coded, deliberate) -> 4A a1 53m -> 4B to 04:17.
+- Changes (UNCOMMITTED): source_config variant deg0p25_v4_yearly (run folder era5_tc_risk_run_v4_yearly_deg0p25, tag era5_v4_yearly -> stage1_era5_v4_yearly, stage3_era5_v4_yearly_admin0; draw table era5_deg0p25). run_climada_chain.sbatch: TO_STEP (stop after step n, exit 0) + STAGE2_ARGS. New scratch helper era5_stage4_split.sh <chain> <variant> <label>: waits for S1, then 4A admin0->4B admin0 and 4A admin1->4B admin1 in parallel branches.
+- Run root created: 152 env files hard-linked from v4 root into era5_tc_risk_run_v4_yearly_deg0p25 (76 years). Counts: era5_te_scaled_time_bins_1yr_..._americas_fix_deg0p25.csv (+ wide). long.q test-only: start now.
+- Plan: tc_risk (DRAWS_PER_BATCH=10) -> S1+S2 job (TO_STEP=1; S1 --memory_gb 48 --runtime_min 300 --max_concurrent 1700; S2 --memory_gb 10) -> S3 a0 job (FROM/TO 2; --draws_per_task 10 --max_concurrent 1000) and S3 a1 job (FROM/TO 3; cap 1500) in parallel; stage 4 split job (after S12; CAP_4A=12000 CAP_4B_ADMIN0=3400 CAP_4B_ADMIN1=13000). Est. CLIMADA ~10 h.
+- 19:52 user launched: tc_risk 14816563 (PENDING Resources on long.q, no estimate; long.q 22/22 nodes partly used), S12 14816566, S3a0 14816567, S3a1 14816568, stage4 14816569 (all Dependency). all.q test-only: immediate. Recommended moving to all.q (TimeLimit 2 days) + resubmit stage4 (Slurm copied the script with 4B on long.q; helper now PART_4B default all.q, TIME_4B 2 days). Scratch delete 14778036 COMPLETED 18:52 (593,116 files, 5 test-run folders gone). Team delete 1.125M files at 19:49.
+- 19:56 user moved jobs to all.q (TimeLimit 2 days) and resubmitted stage 4 as 14818845 (after:14816566, PART_4B default all.q). tc_risk 14816563 RUNNING on all.q since 19:56:08 (log era5_chunked_14816563.log, yearly counts confirmed, chunk 1950-1964, scratch free 531G). S12 14816566 afterok tc_risk; S3a0 14816567 + S3a1 14816568 afterok S12; S4 14818845. Background watcher on tc_risk. Logs: climada_chain_<id>.log for S12/S3 jobs, era5yr_stage4_14818845.log, era5yr_4a_admin{0,1}_*.step.log, era5yr_4b_admin{0,1}_*.log.
+- 19:57 committed 44faa7a: source_config deg0p25_v4_yearly + run_climada_chain.sbatch TO_STEP/STAGE2_ARGS (memory.md left uncommitted). Branch local only.
+
+- 2026-11-22 21:03: yearly tc_risk 14816563 chunks 1950-64 done 20:25 (29.5 min), 1965-79 done 21:00 (35 min), 1980-94 running. ~1.25-1.55x slower per chunk than v4 (19/28/27/29/38 min + 5 min combine). ETA tc_risk ~23:00-23:30; CLIMADA ~10 h after -> ~09:00-09:30 on 23 Nov. Watcher bmyarjrqj still on.
+
+### 2026-11-22 ~21:30 — EP tc_risk track check on v4 + 100-draw track map (page v14)
+- Rebuilt lost scratchpad scripts from the transcript into /mnt/share/scratch/users/mfiking/ep_tracks/recovered/ (ep_all100.py, all_basins.py, figs2.py, ...).
+- New durable scripts in /mnt/share/scratch/users/mfiking/ep_tracks/: ep_track_stats.py <labels> (ib, m1, v4, v4yr; all 100 draws via glob, draw = unsuffixed 0 / _eN N+1; writes stats_<l>.csv + grid_<l>.npz: 1 deg hours>=34kt, summed motion u/v km, genesis) -> summarise.py (summary.csv) -> make_track_map.py <label> (track_map_<label>.png, 2x2: storm time + mean-motion arrows; first-34kt density per 2 deg).
+- Results EP 1980-2025: v4 tracks unchanged from model 1: near-land first 34kt 23.2% (m1 24.0, IB 4.3); landfall 37.5% (38.0, 12.1); west>=1deg/48h 71.6 (71.5, 89.1); genesis median 109.7W 14.5N both. Exposure (CLIMADA): m1 11.0x (2.75 exposing storms x 4.0 per storm) -> v4 7.84x (2.45 x 3.20).
+- Map findings: tc_risk storm time in core 105-125W 12-20N 26% vs 44% real; south of 12N 27% vs 6%; Gulf of California 1.55x; coast strip 95-110W 15-25N mean motion -4.8/+8.4 km/h vs real -8.7/+8.2 (drifts west half as fast).
+- Page v14 published (KrTTyHkSQuCxC72t7rytip; source storms_v4_page/make_v14.py from page_v13_live.html -> page_v14.html): figD pair replaced by fig_ep_track_map_v4.png + new caption; "Update, 22 Nov: confirmed in v4" callout; likely-cause text says 0.25 behaves the same.
+- TODO when yearly tc_risk 14816563 finishes: python ep_track_stats.py v4yr && python summarise.py; CLIMADA EP ratio for era5_v4_yearly after chain (needs v4_basin_exposure.py MODELS entry + stage_dir tag support).
+
+### 2026-11-22 ~21:50 — page v15: EP breakdown + all-basin 100-draw maps; NEW finding (basin rectangles)
+- Page v15 published (KrTTyHkSQuCxC72t7rytip; storms_v4_page/make_v15.py from page_v14.html -> page_v15.html, 5.1 MB): EP "From 11x to 7.8x" table (pressure fix x0.74 [10-draw preview], 0.25 env x0.95 [model 2 vs 1], v4 counts x1.02 -> ~7.9 vs 7.84 actual; RR fix no effect on exposure); "Where storms go, basin by basin" 6 region maps (fig_basin_map_<R>_v4.png) + region table (basin_motion_v4.csv) + callout on basin rectangles; inserted before "How to read this".
+- Scripts: ep_tracks/all_basin_grids.py (grid_all_<label>.npz, lon 0..360 lat -50..50, all basins; ib + v4 done, ~1 min) and make_basin_maps.py <label> (region boxes NA WP NI SI AU SP; arrows map-space 20 km/h = 3 deg; threshold 10% of busiest 2 deg block).
+- Region numbers (tc_risk v4 / real): near-land (<=150 km) storm time NA 37/25, WP 36/33, NI 39/34, SI 22/13, AU 47/35, SP 33/30 %; westward drift NA 6.9/1.5, SI 6.2/3.3, AU 4.9/0.7, SP -3.5/-7.9 km/h; storm time ratio 0.73-1.00.
+- NEW FINDING (not yet raised with bcreiner / not quantified in exposure): tc_risk stops tracks within 1 deg of the basin RECTANGLE (track/bam_track.py:214, util/basins.py:32-37; rects in namelist_loader.py:117: SP 180-250E, AU 100-180E, SI 20-100E, WP 100-180E, EP 180-290E, NA 260-360E, NI 30-100E) and seeds only inside rect ∩ mask. Sample: SP 41% of storms end still >=34 kt, 77% of those at 180 (~32% of SP storms cut); AU 25% (64% at 100E, 31% at 180); others 3-11%. No tc_risk genesis 170-180E (AU first points <=170.2E, SP >=181.1E) where 38% of real SP-mask storms form (Fiji/Vanuatu). The page's S. Pacific edge section ("tc_risk would create them in the S. Pacific") is now incomplete: they are created east of 180.
+- 2026-11-22 ~22:00 page v16 published (make_v16.py from page_v15.html): new section after the Part 2 changes table, "What the fixes did to exposure": EP step bars 11.0 -> 8.2 (pressure x0.744) -> 7.8 (0.25 x0.954) -> 7.9 (counts x1.018) vs 7.84 as run; per-basin model 1 -> v4 table (EP 11.0->7.8 -28%, NA 2.9->2.2 -23%, SH 6.0->5.8 -4%, WP 2.5->2.5 -3%, NI 1.3->1.5 +14% counts 1.13x, global 2.5->2.4 -4%). EP h2 now has id="ep-16x" (linked).
+- 2026-11-22 ~22:15 Slack draft (team/bcreiner): "after our fixes, most of the remaining gap comes from tc_risk's tracks" saved at /mnt/share/scratch/users/mfiking/slack_drafts/2026-11-22_tc_risk_shift.txt (434 words, Slack mrkdwn) + ep_tracks_ibtracs_vs_era5_v4.png (EP 100-draw map) + optional sp_tracks_ibtracs_vs_era5_v4_optional.png. Not sent; user sends.
+
+## 22 Nov 23:45 - yearly tc_risk done, CLIMADA started
+- tc_risk 14816563 COMPLETED 23:44 (3h48m); combine wrote climada_5yr/input/era5/level_4_task_assignments.csv (1120 tasks).
+- Chain 14816566 stage 1 running (jobmon wf 657876, git 44faa7a). Stage 4 wrapper 14818845 waiting for "step 0 done" (by design). s3 admin0/1 14816567/8 pending on dependency.
+- EP track check v4yr (ep_tracks/summary.csv): matches v4 on every stat (849 storms/draw vs 830; first 34 kt near land 23.2% both; landfall 37.8 vs 37.5; west in 48 h 71.6 both). Confirms same tc_risk behaviour; only year-to-year counts differ.
+- Slack draft: exposure-hours bullet removed (changed no numbers).
+- Next: when CLIMADA done (~09:30 23 Nov) add era5_v4_yearly to v4_basin_exposure.py / compare_era5_ibtracs.py, EP + global ratios, year-by-year score vs IBTrACS, update run log.
+- Resume prompt: "Yearly ERA5 v4 CLIMADA chain 14816566 (stage 4 wrapper 14818845) — check status, then compute EP/global exposure ratios and year-by-year comparison vs IBTrACS for era5_v4_yearly."
+
+## 23 Nov 07:50 - yearly CLIMADA check-in
+- s1_s2 14816566 done 04:46. s3 admin1 done (wf 658017; 76 timeouts retried OK). 4A admin1 + 4B admin1 (14903627) done 05:31.
+- s3 admin0 (wf 658018): 3485/5320 done, 989 running, ~850 not yet submitted, no failures; ~1000-1600 done/h -> ETA ~09:00-09:45.
+- 4A admin0 (wf 658007): 926/934 group tasks done; 129 timed out at 2 h and were retried with 5 h (fine); last 8 at 1h52 (peers finished 1h42-1h48). Then resource assignment -> 4B admin0 (~1 h, like admin1).
+- jobmon workflow_status shows 0 in all task columns (display bug) - count via sacct by job name instead.
+- v4_basin_exposure.py reads stage4b admin 0 _consolidated/storm_exposure_all.parquet, so the exposure ratios wait for 4B admin0.
+
+## 23 Nov ~08:10 - basin cut-off bug added to Slack message
+- ep_tracks/basin_cutoff.py <label> (all draws, 56 s): % of storms reaching 34 kt that end still >=34 kt within 1.25 deg of the tc_risk rectangle. v4: SP 40.7% (32.6% at 180, 6.5% at 45S), AU 24.6% (15.3% at 100E, 8.6% at 180), NA 10.7% (9.6% at 100W; half end over Mexico/US land), WP 9.1% (4.6% at 100E, 26% of those over land, mostly Thailand), SI 7.4, EP 7.3 (open ocean), NI 2.1. Genesis: AU first lon <=170.2, SP >=181.0, none in between.
+- CSV gotcha: basin_cutoff_v4.csv basin "NA" reads as NaN -> use pd.read_csv(..., keep_default_na=False).
+- Code check: bcreiner's repo track/bam_track.py:214 (user's own clone ~/github_repos/tropical_cyclone_risk is older: line 175). Same check also in intensity/coupled_fast.py:267.
+- Slack draft with new section "Separately: tc_risk cuts storms off at its basin edges": slack_drafts/2026-11-23_tc_risk_shift_v2.txt (user's edited text + section).
+- 23 Nov ~08:20: user thought the new basins fixed the 170-180E gap. No: bedalton's fix changed the TE COUNTS (SP 153->237, AU 591->508); tc_risk still seeds SP only inside its rectangle (180-250E). basin_cutoff m1 + v4: zero storms with first point 170.5-180.5E in both; v4 SP 230/draw, AU 516/draw (counts took effect). m1 (ibtracs_all) already had SP 220, so it is NOT an old-split comparison. Slack bullet reworded to say counts right, placement wrong.
+- 23 Nov ~08:25: user dropped the cut-off section; final message (exposure only) = slack_drafts/2026-11-23_tc_risk_shift_final.txt. Cut-off bug not yet raised with bcreiner.
+- 23 Nov ~08:45: EP fact-card image for Slack: slack_drafts/make_ep_cards.py -> ep_facts_v4.png (v4 numbers; page cards are model 1). v4 EP: exposing storms 527 vs 215/draw (2.45x), mean people per exposing storm 3.01M vs 0.94M (3.2x), median 1.54M vs 0.18M; US 413M vs 3.5M, Guatemala 133M vs 0.02M, Canada 25M, El Salvador 21M, Mexico 983M vs 175M (1980-2025 per-draw totals). v4 centre landfall is 37.49% -> message changed 38% -> 37% (page v16 22 Nov callout still says 38%).
+- 23 Nov ~09:00: EP genesis vs motion split (stats_ib/v4.csv): near-coast (<=100 km) genesis 23.2% vs 4.3%; landfall near 81% vs 23%, offshore 24.3% vs 11.7% (offshore storms form FARTHER out, median 508 vs 440 km; west>=1deg 77 vs 89%, poleward 54 vs 79%). Median genesis ~same. So 'genesis closer to coast' is only half; storms also don't move away. Post-CLIMADA EP ratio chain (era5_v4/correlations.csv): storms 1.02, exposing 2.45, country hits 3.21, person-hours 6.60, pop 7.84, attrib CVD 8.11 / resp 8.10; global 2.37 -> 2.49/2.46.
+
+## 23 Nov 11:30 - yearly CLIMADA status + first results
+- Done: 4A admin0 08:12 (wf 658007), 4B admin0 14936990 11:15 (wf 658070; 9 OOM retried OK), stage4 wrapper exit 0. Still running: s3 admin0 14816567 (wf 658018): 5305/5320 done; last 15 are retries of 2h40 timeouts (new limit 7h20), started 09:28-11:00 -> ETA ~13:00-15:00.
+- Yearly people-exposed ratios vs IBTrACS (ad hoc, stage4b_era5_v4_yearly_admin0): GLOBAL 2.43 (v4 2.37), EP 8.19 (7.84), NA 2.34, WP 2.49, NI 1.61, SH 5.82. Slightly higher: yearly has ~2% more storms.
+- Year-by-year Pearson vs IBTrACS (draw-mean per year): GLOBAL people 0.36 -> 0.44, exposing storms -0.24 -> 0.19; EP people 0.08 -> 0.26, exposing storms -0.23 -> 0.17. Better but weak.
+- Still to do: era5_v4_yearly entry in compare_era5_ibtracs.py (stage_dir) + full comparison incl. PAFs once s3 admin0 done; run log.
+
+## 23 Nov ~17:55 - yearly CLIMADA DONE; bins vs yearly summary in progress
+- s3 admin0 14816567 COMPLETED 12:54 (wf 658018 D). Whole yearly chain complete.
+- User request: once yearly done -> summary of BINNED v4 vs IBTrACS and YEARLY v4 vs IBTrACS; new section in artifact (KrTTyHkSQuCxC72t7rytip, now v16) + Slack summary with 1-2 images.
+- Edits (era5_vs_ibtracs/): compare_era5_ibtracs.py ERA5_RUNS += era5_v4_yearly, stage_dir startswith("era5_v4") (backup .bak_compare_era5_ibtracs_20261123.py); three_way_summary.py adds "0.25 v4 yearly" with its own counts (v4yr wide file); v4_basin_exposure.py adds model 7.
+- Running (bg b506cm963): ERA5_RUN=era5_v4_yearly compare -> year_comparison -> draw_spread_test -> three_way_summary -> v4_basin_exposure; logs era5_v4_yearly_*.log, three_way_summary_with_yearly.log.
+- Figure script ready: era5_vs_ibtracs/fig_bins_vs_yearly.py -> fig_counts_bins_vs_yearly.png, fig_exposure_bins_vs_yearly.png, bins_vs_yearly_r.csv. Next: page v17 (make_v17.py from page_v16.html) + Slack draft.
+
+## 23 Nov ~19:30 - yearly scoring done; figures made
+- Pipeline b506cm963 done (compare 72 min). It skipped country_comparison.py -> ran it (ERA5_RUN=era5_v4_yearly), then three_way_summary, year_to_year_models (added "7: 0.25 v4 yearly", backup .bak_year_to_year_models_20261123.py), v4_basin_exposure. Logs *_with_yearly.log.
+- Binned -> yearly vs all-agency IBTrACS 1980-2025 (detrended r): counts GLOBAL -0.26 -> +0.43 (Model 5 +0.44), EP -0.27 -> +0.64, NA +0.17 -> +0.85, WP +0.36 -> +0.76; landfalls GLOBAL -0.36 -> +0.29 (model 2 +0.62), NA +0.25 -> +0.82 (m2 +0.84), WP +0.08 -> +0.72 (m2 +0.74), EP +0.04 -> +0.35 (m2 +0.64); people exposed log GLOBAL -0.12 -> +0.16 (m2 +0.14!), NA +0.31 -> +0.58 (m2 +0.55), EP -0.11 -> +0.15, WP -0.26 -> +0.17; WP 5-yr exposure -0.53 -> +0.67*.
+- Levels unchanged: people ratio 2.37 -> 2.43, CVD 2.49 -> 2.54, EP 7.84 -> 8.19, NA 2.22 -> 2.34; storms/yr 88.5 -> 90.5 (IB 87.7); landfalling 70.9 -> 72.7 (IB 51.8). Countries: Pearson 0.93 -> 0.94, Spearman 0.78/0.78, log 0.69 -> 0.68, top30 median ratio 2.85 -> 2.95, within 1/2-2x 8 -> 8. IB below all draws 85% -> 87%; scaled central-90 67% -> 70%; PIT-ENSO rho 0.34 (p .02) -> 0.23 (p .12).
+- Figures (era5_vs_ibtracs/): fig_counts_bins_vs_yearly.png, fig_exposure_bins_vs_yearly.png (shared legend, labelled log ticks, EP IB 1980=26 / 2005=7 people drawn at 10k floor), fig_r_bins_vs_yearly.png (dumbbell by region; model 2 tick on landfall/exposure). Legend r = detrended, matches tables.
+- Next: page v17 (make_v17.py) new subsection in Part 4 before CMIP6 v4 h3; update "one run away" bullet + header note; then Slack draft with fig_counts + fig_r.
+- 23 Nov ~19:50: page v17 published (storms_v4_page/make_v17.py from page_v16.html; artifact KrTTyHkSQuCxC72t7rytip version 17). New Part 4 subsection id="bins-vs-yearly" "Binned against yearly counts" before CMIP6 v4: facts, 3 figures (counts, r dumbbell, exposure), binned/yearly table, 3 takeaway bullets. "one run away" bullet -> "has been run" with link; header note mentions yearly variant.
+- Slack draft: slack_drafts/2026-11-23_bins_vs_yearly.txt (264 words) + images bins_vs_yearly_1_counts.png, bins_vs_yearly_2_r_by_region.png. Not sent; user sends.
+- Still open (offers): page 22 Nov callout says 38% EP landfall (v4 is 37.49%); cut-off bug not raised with bcreiner; run log not yet updated for yearly run.
+- Resume prompt: "Yearly vs binned ERA5 summary is done (page v17 + Slack draft 2026-11-23_bins_vs_yearly.txt). Check whether the user wants edits, then update the run log for the yearly run."
+- 23 Nov ~20:15: user asked official vs all-agency. ALL summary numbers (three_way, year_to_year, v4_basin_exposure, figures, page Part 4) use ALL-AGENCY IBTrACS (CLIMADA provider=None, official 3-hourly first then next agency, estimate_missing, 1950-2025). Official = WMO agency only, 1970-2025 (count file ends 2024).
+- New era5_vs_ibtracs/bins_vs_yearly_by_reference.py -> bins_vs_yearly_by_reference.csv. Official, binned -> yearly: counts r -0.25 -> +0.40 (1980-2024), landfall -0.21 -> +0.22, people exposed -0.14 -> -0.05 (NO gain; NA +0.30 -> +0.53), ratio 2.27 -> 2.32, EP 9.91 -> 10.35, below all draws 78 -> 93%, ENSO 0.39 (p .01) -> 0.36 (p .01) = still significant (v17 claim "no longer significant" only holds for all-agency; fixed in v18). IB storms/yr 1980-2024: official 82.2, all-agency 87.4; exposing storms/yr 45.6 vs 51.8.
+- Page v18 published (make_v18.py, from page_v16.html like v17): "Which IBTrACS" callout, 4-column table (all-agency/official x binned/yearly), all-agency in captions + figure legends/x-label, ENSO sentence corrected, official exposure no-gain sentence.
+- Slack draft updated: reference stated in intro, official no-gain on exposure, official ratios 2.32x / 10.4x. Images re-copied (legend now "IBTrACS all-agency").
+- 23 Nov ~20:35: user asked to explain WHY all-agency in the Slack message. Verified from count files (1980-2024): official 3,699 vs all-agency 3,935 (6% fewer); NA 608/608, EP 793/795, WP 1,103/1,186, SI 426/499, NI 153/183, AU 417/448, SP 199/216; 1980s SI 77/118, NI 26/39; 1950-69 official ~nothing outside NA/EP. CLIMADA default provider order official_3h, usa, tokyo, ... Count rule: all-agency uses official wind if any, else other agency -> differ only on storms official has no wind for.
+- Slack draft now has "Why all-agency rather than official IBTrACS" section (3 bullets; 406 words total). Page callout gets the same reason (make_v18.py regenerated page_v18.html; artifact version 19).
+
+## 24 Nov - meeting talking points doc
+- User asked for a summary to read off in a meeting. Claude Doc "Storm model review: meeting talking points": https://claude.ai/artifact/5KN3iiQ6D9bHygnV6ucReV (project 22f4e9c1-1323-404e-8166-cf7783015936, body node 557d7c1b-663f, rev 12). Sections: opening, bugs fixed (table), ERA5 v4 vs IBTrACS (region table), tc_risk tracks (EP + other basins), binned vs yearly (table), which IBTrACS, still open (cut-off, 170-180E gap, CMIP6 bins, storage), decisions (5 checkboxes). Private until user shares.
+- Resume prompt: "Meeting talking-points doc is done (5KN3iiQ6D9bHygnV6ucReV). Ask if the user wants figures added or edits; Slack draft 2026-11-23_bins_vs_yearly.txt still unsent."
+
+## 24 Nov - user asked: can we do a secondary run on our own assumptions while bcreiner decides?
+- Meeting doc takeaway 3 reword laid as suggestion sg_dl8m1oftih (rev 23), waiting on user accept/reject.
+- Waiting on bcreiner: CMIP6 bin method (3 issues: missing 1965-69 zero-fill+floor; floor on yearly scaled counts; breaks on scaled counts) + whether ERA5 is rebinned to match. tc_risk basin-edge cut-off + 170-180E genesis gap NOT yet raised with him.
+- Code facts for a cut-off test run: our runs use the VENDORED tc_risk (src/idd_climate_models/tc_risk_vendored, config-dict based); basin rectangles = config_dict['basin_bounds'] (default_config.json:81). Edge stop in_basin(...,1) at track/bam_track.py:215 and intensity/coupled_fast.py:269. Env fields are global, cropped to the rectangle at run time (transform_global_field) -> widening rectangles = config change only, no env rerun. Land/genesis masks are read from src_directory = bcreiner's repo (constants.REPO_ROOT), unchanged. SP rect 180-250E vs SP mask 170-260E -> widening SP west also fills the 170-180E gap.
+- Team volume 24T free of 160T (86%) on 24 Nov. du of yearly CLIMADA outputs timed out (not measured). Yearly run cost: tc_risk 3h48 + CLIMADA ~13 h.
+- Recommendation given: ERA5 0.25 yearly side run with widened tracking rectangles (labelled, own tag, default unchanged), 10-draw preview first; compute our-method CMIP6 bins now (no run); run CMIP6 v4 once after both decisions. Awaiting user go-ahead.
+- Resume prompt: "User is deciding whether to launch a secondary ERA5 run with widened tc_risk basin rectangles and to compute alternative CMIP6 bins; see memory 24 Nov entry."
+
+## 24 Nov - user wants a 10-draw CMIP6 test run with OUR recommended changes; asked for a summary of needed changes (no code yet)
+- Bins: 00_create_cmip6_time_bins.py needs 3 options (missing 1965-69 = missing not 0->1; floor on period mean; breaks on raw counts then scale) -> new folder; periods_vs_v3 gives new-period count (env needed) vs reusable (hard links).
+- tc_risk: CMIP6 bins hard-coded (constants.TIME_BINS_DF_PATH/WIDE; readers tc_risk_functions._load_time_bins_wide_df, resource_functions, time_period_functions.get_time_bins_path) -> add --cmip6_time_bins + env var like ERA5. NUM_DRAWS=100 constant (constants.py:110) -> --num_draws via env var. --output_root exists.
+- Masks vs boxes (bcreiner land/<b>.nc): all masks inside their box except SP (mask 170-260E, box 180-250E) and SI (mask 10-100E, box 20-100E; 10-20E is Africa/S Atlantic). So genesis-box change only matters for SP.
+- Seeding (tc_risk_vendored/util/compute.py:209-217) samples in the box, rejects outside mask; same box crops fields (transform_global_field) and stops tracks (in_basin dx=1). Proposed: split into genesis box (SP 170-260E) and wider tracking box (new setting; code in util/basins.py + compute.py). Today no track crosses 180 or 0/360.
+- CLIMADA: stage 1 wind only on basin box + 5 deg (climada/main/01_climada_intensity_main.py:290 generate_basin_centroids, own hard-coded copy of boxes) -> must widen with tracking box; more centroids = more stage 1 memory. 100 draws hard-coded: 01 launcher DRAWS_TOTAL:54, 02 launcher:222, 02 main N_DRAWS:29, 04a launcher:29, 04a resource_assignment:47, backfill_landfall_locations:56. source_config CMIP6 is TAG v3, INPUT_ROOT climada/input/cmip6 -> needs a v4-alt option.
+- Resume prompt: "User is reviewing the change list for a 10-draw CMIP6 test with our bin method + split genesis/tracking boxes; next step on go-ahead: add the 3 bin options and compute bins to see the new-period count."
+
+## 24 Nov ~12:30 - 10-draw CMIP6 test with the 3 bin fixes (user: all models/scenarios; KEEP basin cut-off, no box changes)
+- Branch feature/mfiking/cmip6_10draw_bins_test (from climada_no_zarr_merge 44faa7a). Uncommitted edits:
+  00_create_cmip6_time_bins.py (--missing_years/--floor/--breaks_on, --fixed; keep 1965-1969 period; --validate still ALL MATCH),
+  constants.py (set_cmip6_time_bins, IDD_CMIP6_TIME_BINS, IDD_NUM_DRAWS, VALIDATION_LOG_ROOT=<output_root>/validation_logs),
+  00_orchestrator.py (--cmip6_time_bins --num_draws --keep_existing --skip_env_done; CMIP6+output_root writes task list to
+  <root>/climada/input/cmip6; refuses CMIP6 Level-1 delete without --output_root), validation_functions.py (log path),
+  climada source_config (CMIP6_VARIANT=fixbins_10draw: input <root>/climada/input/cmip6, tag cmip6_fixbins_10draw, N_DRAWS 10),
+  N_DRAWS replaces 100 in 01 launcher, 02 launcher+main (CRLF kept), 04a launcher, 04a resource assignment.
+- Bins: /mnt/share/scratch/users/mfiking/cmip6_10draw_test/bins_fixed (519 periods; 283 same years as v3 -> env symlinks; 236 new).
+  check_bins_fixed.py: 1965-69 = first-bin rate (88-99/yr), 0 floor binds, ssp585 2081-2100/hist all-7 0.75 (draft 0.83), NA 0.67 (0.82).
+- Test root: /mnt/team/rapidresponse/pub/tropical-storms/cmip6_10draw_bins_test. Env links: scratch link_v3_env.py.
+- INCIDENT: orchestrator dry run (12:14) rewrote bcreiner's /mnt/team/.../data/raw/cmip6/validation_log.json (validation step
+  writes there). Only the timestamp line differs from the Feb 11 version; old copy in NFS .snapshot and in scratch
+  cmip6_10draw_test/validation_log_before_2026-11-24.json. Code now writes logs under the output root. Tell user (restore cmd).
+- Orchestrator needs PYTHONPATH=<repo>/src. Workers: tropical_cyclones env python (as ERA5 chunked run).
+- 24 Nov ~12:40 LAUNCHED: tc_risk job 15731003 (scratch cmip6_10draw_test/run_tc_risk.sbatch; log cmip6_10draw_test/tc_risk_15731003.log,
+  orchestrator log tc_risk_orchestrator_15731003.log; --max_concurrent 1000; exits 1 unless workflow status D) ->
+  CLIMADA chain 15731004 (CLIMADA_SOURCE=cmip6 CMIP6_VARIANT=fixbins_10draw, afterok; log scratch climada_chain_15731004.log;
+  outputs climada/output/stage*_cmip6_fixbins_10draw*). Dry run: 5804 tasks (519 L1, 1416 L2, 236 L3, 3633 L4).
+- Tasks run the repo WORKING TREE: do not switch branches until both jobs finish. Edits uncommitted (commit only if asked).
+- Resume prompt: "CMIP6 10-draw test (branch feature/mfiking/cmip6_10draw_bins_test): check tc_risk job 15731003 and CLIMADA
+  chain 15731004 (scratch cmip6_10draw_test/), then compare against v3 draws 0-9."
+- 12:25 user restored validation_log.json from my scratch copy (verified = Feb snapshot, owner bcreiner, Feb mtime).
+- PROBLEM found 12:22: Level 2 (02_process_variable.py) shells out to `cdo`; tropical_cyclones/climada_env have none ->
+  "cdo: command not found"; Slurm shows COMPLETED (jobmon wrapper), jobmon kept the 1416 L2 tasks pending (G, 0 retries).
+  FIX (uncommitted): constants.CDO = $IDD_CDO or `which cdo` or bcreiner's /ihme/homes/bcreiner/miniconda/envs/idd-tcrisk/bin/cdo
+  (cdo 2.5.0, read-only use); used in 02_process_variable.run_cdo and climate_file_functions.regrid_with_cdo. Tested in
+  scratch (l2_cdo_test): tos CMCC hist 1975-1979 OK, 7.8 MB. Waiting to see if wf 659408's L2 retries pick it up (bg bq13cmiik).
+  If L2 goes FATAL instead: new workflow for the 236 new periods only (needs a --periods_file option), user scancels 15731004,
+  resubmit CLIMADA chain after all 36,330 draws exist.
+- wf 659408 bound 12:18; Level 4 for the 283 linked periods running at cap 1000 from ~12:19.
+- 12:30 cdo fix picked up by wf 659408's own L2 retries (65/1416 L2 files at 12:29). L4 throughput 813 draws/min (3,356 -> 6,624
+  in 241 s); linked periods = 19,810 draws -> done ~1 pm. ETA tc_risk ~3-4 pm (new periods: L2 <=30 min, L3 <=1 h, L4 ~30 min).
+- CLIMADA ETA (scaled from ERA5 v4 yearly): S1 ~10-13 h (3.2x ERA5 draw-periods), S2 ~1 h, S3 a0 ~1.5 d at cap 1000 (S3 is per
+  STORM draw, 100 regardless of N_DRAWS; ~4x ERA5 years), S3 a1 ~4-5 h, 4A ~10 h, 4B a few h -> ~3 days with raised caps;
+  chain 15731004 was submitted with DEFAULT caps (S2/S3/4A 300) -> ~6+ days. Offered: user scancels 15731004, I resubmit with caps.
+
+## 24 Nov ~12:55 - goal changed: compare bin fixes for bcreiner's approval (no CLIMADA). User scancelled CLIMADA chain 15731004.
+- tc_risk job 15731003 left running (proves pipeline; env for 236 new periods reusable if all 3 fixes approved).
+- Variants (scratch cmip6_10draw_test/bins_variants/fix1, fix12, fix13; all three = bins_fixed; current = cmip6_v4_bins/v4_draft).
+- v3_exposure_per_storm.py -> v3_exposure_per_storm.csv (stage4b_v3_admin0 consolidated, 100 draws; 56 baseline basin-periods empty).
+- compare_bin_variants.py -> variant_summary.csv, variant_future_by_basin.csv, variant_yearly.csv, compare_bin_variants_output.txt.
+  Production weights = storm draw table (CMCC 29, EC 29, MPI 26, MRI r5 6 r3 4 r4 3 r2 2 r1 1). Median of 8 runs is MRI-dominated
+  (all-basin ssp585 0.75 fixed vs 0.81 current) vs weighted 1.06 vs 1.06 - both true; message uses weighted + per-run figure.
+- Key: bins/run 3.34/3.12/3.94/2.75 (current/1/1+2/all); breaks moved 6/27/22; 1970-74 level 0.60/1.02/1.03/1.05; NA ssp585
+  1.32/1.32/1.48/1.44; all 1.06/1.04/1.07/1.06; people exposed 2081-2100 ssp585 vs current -2.7/-2.1/-2.5%; fix 1 WP factor
+  2.26->2.10 => ~3-5% less exposure every period. NA factors fix 2: CMCC 10.0->19.8, MPI 10.5->20.7.
+- Figures: make_variant_figs.py -> figs/fig_bins_example_run.png, fig_bins_future_change.png.
+- Slack draft: slack_drafts/2026-11-24_cmip6_bin_fixes.txt (~620 words) + bin_fixes_1_example_run.png, bin_fixes_2_future_change.png. Not sent.
+- Resume prompt: "Bin-fix Slack draft ready (slack_drafts/2026-11-24_cmip6_bin_fixes.txt); check user edits; tc_risk test 15731003 still running."
+
+## 24 Nov ~15:00 - message received: "use tc_risk basins in every step; rerun changed basins; was the death model's basin wrong?"
+- Death model (bcreiner idd-tc-mortality, read-only): fit column = basins_standard (DECISIONS 2026-06-09); final trio (2026-08-04,
+  vintage 20260722_v2000 from PSH_20260711 file) uses basin in S1 (all-4 covs) and bulk (basin+sdi(+wind)). Predict uses CLIMADA
+  basin folders (= tc_risk basins).
+- CORRECTION to 19 Nov note: basins_standard is NOT "NA = IBTrACS NA". Pacific storms forming 86.5-100W, 7-15N (off S Mexico /
+  Central America) are labelled NA (Nov file: 77 rows have basins_ibtracs EP but basins_standard NA). July file hid this because
+  those storms had NO_EXPOSURE (EP/SP longitude bug).
+- Script /mnt/share/scratch/users/mfiking/basin_deaths_check/deaths_basin_vs_tcrisk.py (+ _output.txt, rows_relabelled_*.csv):
+  tc_risk mask basin at genesis (bcreiner land/<B>.nc; masks overlap only on boundary lines).
+  Fit approx (2000-2023, no_wind_exposure False) July: 60/2056 rows differ (55 AU->SP, 1 EP->WP at -179.9, 4 NI over-land genesis
+  -> no basin); 8 rows with deaths, 22 deaths. EP only 6 rows (2 pos), SP 23 (3 pos) because EP/SP exposure was zero pre-fix.
+  Nov 5 file (PSH_20261105, post-fix) same filter: 2249 rows; 109 differ (57 AU->SP, 46 NA->EP, 22 pos, 423 deaths; Agatha 2010
+  Guatemala 174); tc_risk basins give EP 110 rows (40 pos), SP 113 (14 pos). Over-land genesis (5 rows, 0 deaths) needs a rule.
+- CMIP6 bins are joint across basins (BayesPoisson on the multi-basin matrix per model/variant/scenario): period-basins identical
+  to v3 (years + int count): v4_draft 24% (NI/SI/WP ~55%, AU/EP/NA/SP 0-2%), bins_fixed 13%. -> all basins need rerun.
+  (unchanged_periods_vs_v3.txt in basin_deaths_check/)
+- 10-draw test (bins_fixed) already uses americas_fix counts (bins_fixed.log). Keeps SP 180E box (genesis gap 170-180E + cut-off).
+- Slack reply draft: /mnt/share/scratch/users/mfiking/slack_drafts/2026-11-24_basins_reply.txt (not sent; user sends).
+- Resume prompt: "Basin reply drafted (slack_drafts/2026-11-24_basins_reply.txt). Await user edits; tc_risk test 15731003 still
+  running - no commits/branch switches until it finishes."
+- 24 Nov ~15:20: user asked to simplify the basin reply (their own short draft). Revised draft overwrote slack_drafts/2026-11-24_basins_reply.txt
+  (2 paragraphs: counts on tc_risk basins + waiting on detect_time_bins + all basins rerun; death model refit for labels + pre-fix
+  exposure). Changes from user's text explained: death model reason (fit uses observed exposure, not new counts), "across pipeline"
+  narrowed (SP genesis box + death labels), "seeds" -> storm counts, all basins. SP genesis gap left out of message (user's call).
+- 24 Nov ~15:35: user challenged "refit for labels". Agreed: count moves flow through predictions (no refit). Label mismatch is
+  fit-side only and small (8 rows w/ deaths, 22 deaths). Real refit reason = fit data (vintage 20260722 from July file, no refit
+  since per bcreiner DECISIONS, last entry 10-27) predate Nov 4 EP/SP exposure fix (EP 6 rows, SP 23). Relabel at refit (Nov file
+  NA/EP mislabel = 46 rows, 423 deaths). Draft paragraph 2 replaced accordingly.
+- 24 Nov ~15:45: basin reply simplified again (2 short paragraphs, no row counts); saved over slack_drafts/2026-11-24_basins_reply.txt.
+- 24 Nov ~16:10: user asked where death model basins come from. basins_standard is built by bedalton (deaths file owner; his home
+  not readable, code not found in bcreiner repos); bcreiner ingest renames it to `basin` (adopted 20260522 cycle). Inferred from
+  Nov file genesis points: NA/EP straight 100W (NA -100..-16.8, EP -179.9..-100.1), AU/SP 180 (AU 101.9-179.7E, SP 180.2-228E)
+  = tc_risk CONFIG RECTANGLES (NA box starts 260E=100W, AU ends 180, SP starts 180) and the downloads/cmip6 "Basin definitions"
+  plot's tc-risk boxes. tc_risk assigns genesis with MASKS inside rectangles (NA/EP coastline, AU mask ends 170E). Our fixes changed
+  no definitions: americas_fix moved TE counts onto the masks; death labels were never touched -> mismatch predates the fixes.
+- 24 Nov ~16:25: Slack reply para 2 now names the Nov 5 file (PSH_20261105_sdi_isisland.csv) vs July file (PSH_20260711) + why (lon bug zero exposure -> dropped; 6 EP/23 SP rows) + basin boundaries (NA/EP 100W, Agatha 2010).
+- 24 Nov ~16:40: user rewrote para 2 with placeholders; filled: fix = lon bug zero exposure (EP + SP east of 180) dropped from fit; tc_risk NA/EP = Central American coastline (EP mask east edge ~77.5W@5N, 85W@10N, 92W@14N, 100W@17N; NA west edge 82-84W@9-15N, 88W@16-18N, 97W@20-28N), + AU/SP 170E clause. Saved to slack draft.
+- 24 Nov ~16:50: user asked if tc_risk basins are in the Nov 5 file or the death model code: NEITHER. Nov 5 basins_standard still 100W/180 (90 NA->EP, 134 AU->SP rows); basins_ibtracs has no AU + NO_EXPOSURE; ingest only renames basins_standard->basin (01_prepare_input_data.py:90). Recommended bedalton add a tc_risk-rule column (same as americas_fix) and bcreiner switch line 90; alt: ingest computes from genesis_lat/lon. Offered sentence swap in draft (not applied yet).
+- 24 Nov ~17:00: user: if basins_standard isn't tc_risk basins, that's the root issue. Answer: basins_standard = tc_risk config RECTANGLES (NA box from 100W, AU to 180, SP from 180; EP box to 70W overlaps NA), not tc_risk MASKS (which decide basin). Root fix: rebuild basins_standard with mask rule (bedalton's americas_fix rule). Offered root-issue sentence for Slack (not applied to draft).
+- 24 Nov ~17:10: deaths file + basins_standard made by bedalton (file owner; code unreadable). Draft para 2 now: Nov 5 file + exposure fix; then root issue (boxes vs maps) + ask bedalton to rebuild basins_standard in a new Nov 5 version with americas_fix rule (same column name -> no ingest change). Over-land genesis rule mentioned to user only.
+- 24 Nov ~17:25: bedalton message drafted: slack_drafts/2026-11-24_bedalton_basins_standard.txt (rebuild basins_standard with americas_fix rule, new dated version of all 3 Nov 5 files, same column name; NA->EP 90 rows/80 storms/42 pos/1,085 deaths; AU->SP 134/62/21/102; 7 over-land rows keep labels). Row list basin_deaths_check/nov5_basins_standard_changes.csv (224 rows). The 2 EP->WP rows at -179.9 were a lookup tie artifact (180.1E = EP both rules). Not sent.
+- 24 Nov ~17:30: bedalton draft opener now names full path of PSH_20261105_sdi_isisland.csv; section header -> 'What changes in that file'.
+
+## 25 Nov ~09:55 - workflow check
+- tc_risk 10-draw test 15731003 COMPLETED 24 Nov 13:25 (1h08m), wf 659408 status D. 3633/3633 basin-periods have 10 CLIMADA input
+  track files (36,330). 2 L4 Slurm jobs (15733475_1, _58) FAILED exit 199, retried by jobmon OK. No CLIMADA chain (user cancelled).
+  -> user's "no commits/branch switches until it finishes" condition is now met; nothing committed yet.
+- Team slow delete 14775928 (all.q, 3-day limit ends 25 Nov 17:29) still on FIRST target stage1_v2: 28.35M files deleted, ~470k/h.
+  Will time out; restartable. Gave user paste-ready afterany resubmit (same 12 TARGETS).
+- interactive 14610747 = user's session.
+- User sent bedalton the basins_standard rebuild ask; has a separate draft for bcreiner re death-model refit.
+
+## 25 Nov ~10:40 - approximate death-estimate correction for the storm-count bugs
+- User: how much are death estimates affected by the bugs; can we adjust current estimates for now?
+- Shipped = direct_risk/2026_08_20_v2000_{unadjusted,adjusted_mean}_direct_deaths.parquet (gpd_cens e7a78b19, A1/A0 blend
+  of stage4b_v2 frames, SR mean rake + SR31 guard, ratios in _model.json, ref hist+ssp245 2000-2023). The Oct v3-frame re-ship
+  sits in bcreiner's staging (/mnt/team/idd/pub/idd_tc_mortality not readable). Hierarchy: data/fhs_hierarchy_39_32.csv (matches).
+- Script /mnt/share/scratch/users/mfiking/death_adjust/approx_death_adjustment.py (--write): per location-year factor =
+  person_storm_hours-weighted sum over basins of new/shipped storms per year (run, scenario, basin, year); re-rake per SR
+  (2000-14 approximated with 2015-23 ssp245 weights). Outputs: approx_death_adjustment_output.txt, summary_{global,super_region,
+  country}.csv, rake_ratios.csv, 4 draw-level files *_APPROX_{americas_fix,americas_fix_all3}.parquet (deliverable format, verified).
+- Count ratios (americas_fix alone, ssp245 2015-2100): NA x1.7-1.9, EP x0.77, AU x0.8-0.9, SP x1.3-1.6, others ~1.
+- Global raked change -4..+3% (rake pins each SR). Within-SR shifts (ssp245 2041-60, americas_fix / +all3): USA +18/+50%,
+  Japan -17/-16% (SR64 re-rake), Mexico -10/-0.5%, Indonesia -13/-7%, PNG -15/-9%, Vanuatu -16/-9%, India -1/+7%, Myanmar +1/+12%.
+- Fit-side (EP/SP exposure bug, basins_standard) NOT adjustable: Mexico = 173 of 207 LatAm deaths/yr, 90% EP storms; EP coefs
+  fit on 6 rows. Needs refit. basin_split_output.txt, verify_output.txt in same folder.
+- Resume prompt: "Approx death correction done (scratch death_adjust/); user to decide whether to share with bcreiner."
+- 25 Nov ~10:55: user asked v2 or v3? -> the APPROX files are v2 CLIMADA (Aug 20 ship, stage4b_v2 frames) + v4 counts. Estimated
+  v4 = bcreiner's v3-frames re-ship (staged, unreadable: /mnt/team/idd/pub/idd_tc_mortality/04-predict/20261026_shipped_v3/
+  direct_risk_staging/2026_10_26_v2000_*) + same count ratios with stage4b_v3 frame weights. bcreiner QC v3 vs 0820: global ssp245
+  adjusted 7233/5714/3758 vs 7249/5765/3809, rake ratios 0.99-1.16, Caribbean unadj +40-47%, UK/IE/CA -23-38%, 13 inland units gone.
+  Need bcreiner to copy the staged files somewhere readable (or grant read).
+- 25 Nov 17:30: team slow delete 14775928 TIMEOUT (3-00:00:10) at 17:29, ~31.85M files deleted, still on stage1_v2. No follow-up
+  queued. Gave user plain sbatch resubmit (no dependency). Flagged: stage4b_v2(_admin1)/_consolidated/storm_exposure_all.parquet
+  are inputs of the Aug 20 shipped deaths + death_adjust script; offered to copy to scratch or drop from TARGETS.
+
+## 29 Nov ~10:20 - workflow review (new interactive 16509889; old 14610747 TIMEOUT 26 Nov 21:51)
+- Nothing running except the interactive session. No jobs since 25 Nov.
+- Done: ERA5 0.25 v4 binned (prod) + yearly (23 Nov), IBTrACS reruns (20 Nov), scratch slow delete 14778036 (22 Nov),
+  CMIP6 10-draw tc_risk (24 Nov; CLIMADA cancelled by user - goal changed to bin comparison).
+- Stopped: team slow delete 14775928 TIMEOUT 25 Nov (~31.85M files, still stage1_v2), not resubmitted.
+- Not started: CMIP6 v4 production (blocked on bcreiner's bin-fix decision; storm_counts/cmip6_v4 not created).
+- Death model: no new bedalton deaths file (latest PSH_20261105); bcreiner notes unchanged since 27 Oct; approx v2 correction done,
+  v3 needs bcreiner's staged 2026_10_26 files.
+- Branch feature/mfiking/cmip6_10draw_bins_test: 12 code files modified, uncommitted.
