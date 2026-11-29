@@ -277,7 +277,7 @@ def convert_era5_years(args, start_year, end_year, tmp_dir):
 def run_cdo(command):
     """Helper to run CDO commands and check for errors."""
     try:
-        subprocess.run(f"cdo -O {command}", shell=True, check=True, capture_output=True)
+        subprocess.run(f"{rfc.CDO} -O {command}", shell=True, check=True, capture_output=True)
         return True
     except subprocess.CalledProcessError as e:
         print(f"ERROR in CDO: {e.stderr.decode()}")

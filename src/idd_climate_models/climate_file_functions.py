@@ -90,7 +90,7 @@ def regrid_with_cdo(input_path, output_path, target_grid='r360x180'):
         print(f"    → Regridding with CDO (target: {target_grid})...")
         
         result = subprocess.run([
-            'cdo', '-f', 'nc',
+            rfc.CDO, '-f', 'nc',
             f'remapbil,{target_grid}',
             str(input_path),
             str(output_path)

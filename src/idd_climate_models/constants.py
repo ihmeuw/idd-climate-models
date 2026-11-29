@@ -67,14 +67,20 @@ FOLDER_STRUCTURE = {
 }
 
 
+# Where validation_functions writes its logs (validation_log.json, missing_variables.csv): None = next to the data
+# under MODEL_ROOT (the original behaviour); set_output_root moves them to <root>/validation_logs
+VALIDATION_LOG_ROOT = None
+
+
 def set_output_root(root):
     """Write tc_risk inputs/outputs and CLIMADA inputs/outputs under `root` instead of MODEL_ROOT
     (root/tc_risk/{input,output}, root/climada/{input,output}). Raw data, storm counts and other
-    reference files are still read from MODEL_ROOT. Updates FOLDER_STRUCTURE in place, so every
-    module that holds it sees the new paths."""
+    reference files are still read from MODEL_ROOT, but validation logs go to root/validation_logs.
+    Updates FOLDER_STRUCTURE in place, so every module that holds it sees the new paths."""
     global TC_RISK_PATH, TC_RISK_INPUT_PATH, TC_RISK_OUTPUT_PATH
-    global CLIMADA_PATH, CLIMADA_INPUT_PATH, CLIMADA_OUTPUT_PATH
+    global CLIMADA_PATH, CLIMADA_INPUT_PATH, CLIMADA_OUTPUT_PATH, VALIDATION_LOG_ROOT
     root = Path(root)
+    VALIDATION_LOG_ROOT = root / 'validation_logs'
     TC_RISK_PATH = root / 'tc_risk'
     TC_RISK_INPUT_PATH = TC_RISK_PATH / 'input'
     TC_RISK_OUTPUT_PATH = TC_RISK_PATH / 'output'
@@ -95,19 +101,42 @@ def set_era5_time_bins(long_path):
     ERA5_TIME_BINS_WIDE_DF_PATH = Path(long_path).with_name(Path(long_path).name.replace('_time_bins', '_time_bins_wide'))
 
 
-# The orchestrator passes its --output_root and --era5_time_bins to every task through these environment variables
-OUTPUT_ROOT_ENV = 'IDD_CLIMATE_OUTPUT_ROOT'
-ERA5_TIME_BINS_ENV = 'IDD_ERA5_TIME_BINS'
-import os as _os
-if _os.environ.get(OUTPUT_ROOT_ENV):
-    set_output_root(_os.environ[OUTPUT_ROOT_ENV])
-if _os.environ.get(ERA5_TIME_BINS_ENV):
-    set_era5_time_bins(_os.environ[ERA5_TIME_BINS_ENV])
+def set_cmip6_time_bins(folder):
+    """Use the CMIP6 time bins in another folder (as written by 00_create_cmip6_time_bins.py: bayespoisson_time_bins.csv,
+    _wide.csv and the _max_bin_5 files next to them) instead of tempestextremes/outputs/cmip6."""
+    global TIME_BINS_DF_PATH, TIME_BINS_WIDE_DF_PATH
+    TIME_BINS_DF_PATH = Path(folder) / 'bayespoisson_time_bins.csv'
+    TIME_BINS_WIDE_DF_PATH = Path(folder) / 'bayespoisson_time_bins_wide.csv'
+
 
 # ============================================================================
 # CONSTANTS
 # ============================================================================
 NUM_DRAWS = 100
+
+# The orchestrator passes its --output_root, --era5_time_bins, --cmip6_time_bins and --num_draws to every task through
+# these environment variables
+OUTPUT_ROOT_ENV = 'IDD_CLIMATE_OUTPUT_ROOT'
+ERA5_TIME_BINS_ENV = 'IDD_ERA5_TIME_BINS'
+CMIP6_TIME_BINS_ENV = 'IDD_CMIP6_TIME_BINS'
+NUM_DRAWS_ENV = 'IDD_NUM_DRAWS'
+import os as _os
+import shutil as _shutil
+
+# CDO for Level 2 (02_process_variable.py, climate_file_functions.regrid_with_cdo): IDD_CDO if set, else `cdo` on PATH,
+# else the CDO in bcreiner's idd-tcrisk env (used read-only; the env v3's Level 2 ran in). Our worker envs have no CDO.
+CDO_ENV = 'IDD_CDO'
+_CDO_FALLBACK = '/ihme/homes/bcreiner/miniconda/envs/idd-tcrisk/bin/cdo'
+CDO = _os.environ.get(CDO_ENV) or _shutil.which('cdo') or _CDO_FALLBACK
+
+if _os.environ.get(OUTPUT_ROOT_ENV):
+    set_output_root(_os.environ[OUTPUT_ROOT_ENV])
+if _os.environ.get(ERA5_TIME_BINS_ENV):
+    set_era5_time_bins(_os.environ[ERA5_TIME_BINS_ENV])
+if _os.environ.get(CMIP6_TIME_BINS_ENV):
+    set_cmip6_time_bins(_os.environ[CMIP6_TIME_BINS_ENV])
+if _os.environ.get(NUM_DRAWS_ENV):
+    NUM_DRAWS = int(_os.environ[NUM_DRAWS_ENV])
 
 
 SCENARIOS = ["historical", "ssp126", "ssp245", "ssp585"]

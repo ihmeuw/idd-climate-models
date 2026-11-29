@@ -106,12 +106,27 @@ _parser.add_argument("--end_year", type=int, default=None, help="Only run period
 _parser.add_argument("--era5_variants", nargs="+", default=None, choices=sorted(rfc.ERA5_VARIANT_GRIDS),
                      help="ERA5 resolutions to run (default rfc.ERA5_RUN_VARIANTS, i.e. deg1p0); the count table "
                           "must have rows for each")
+_parser.add_argument("--cmip6_time_bins", default=None,
+                     help="CMIP6: folder with the time bins (bayespoisson_time_bins*.csv incl. the _max_bin_5 files, as "
+                          "written by 00_create_cmip6_time_bins.py) instead of tempestextremes/outputs/cmip6")
+_parser.add_argument("--num_draws", type=int, default=None,
+                     help=f"tc_risk draws per basin-period (default rfc.NUM_DRAWS = {rfc.NUM_DRAWS})")
+_parser.add_argument("--keep_existing", action="store_true",
+                     help="CMIP6: do not delete the existing tc_risk input/output and CLIMADA input folders before "
+                          "Level 1 (e.g. environment files linked in from an earlier run)")
+_parser.add_argument("--skip_env_done", action="store_true",
+                     help="Levels 2-3 only for periods whose Level 3 files (env_wnd_*, thermo_*) are not already in the "
+                          "tc_risk output folder; Level 1 and Level 4 still cover every period")
+_parser.add_argument("--max_concurrent", type=int, default=5000,
+                     help="most tasks running at once in the jobmon workflow (default 5000)")
 _args = _parser.parse_args()
 DATA_SOURCE = _args.data_source
 STARTING_LEVEL = _args.start_level
 ENDING_LEVEL = _args.end_level
 DRY_RUN = _args.dry_run
 DRAWS_PER_BATCH = _args.draws_per_batch
+if _args.keep_existing:
+    DELETE_EXISTING_FOLDERS = False
 # Every task command starts with this: the chosen python, with this repo's src importable, plus any
 # path settings the tasks must share with this orchestrator (read when constants is imported)
 _task_env = [f"PYTHONPATH={SRC_ROOT}"]
@@ -131,6 +146,29 @@ if _args.era5_time_bins:
 if _args.era5_variants:
     rfc.ERA5_RUN_VARIANTS = list(_args.era5_variants)
     print(f"ERA5 resolutions: {rfc.ERA5_RUN_VARIANTS}")
+if _args.cmip6_time_bins:
+    rfc.set_cmip6_time_bins(Path(_args.cmip6_time_bins).resolve())
+    TIME_BINS_DF_PATH = rfc.TIME_BINS_DF_PATH
+    _need = [rfc.TIME_BINS_DF_PATH, rfc.TIME_BINS_WIDE_DF_PATH]
+    if MAX_PERIOD_DURATION:
+        _need += [rfc.TIME_BINS_DF_PATH.parent / f"bayespoisson_time_bins{w}_max_bin_{MAX_PERIOD_DURATION}.csv"
+                  for w in ("", "_wide")]
+    _missing = [p for p in _need if not p.exists()]
+    if _missing:
+        print(f"ERROR: CMIP6 time bins folder lacks {[p.name for p in _missing]}")
+        sys.exit(1)
+    _task_env.append(f"{rfc.CMIP6_TIME_BINS_ENV}={rfc.TIME_BINS_DF_PATH.parent}")
+    print(f"CMIP6 time bins: {rfc.TIME_BINS_DF_PATH.parent}")
+if _args.num_draws:
+    rfc.NUM_DRAWS = NUM_DRAWS = _args.num_draws
+    _task_env.append(f"{rfc.NUM_DRAWS_ENV}={NUM_DRAWS}")
+    print(f"Draws per basin-period: {NUM_DRAWS}")
+if DATA_SOURCE == "cmip6" and DELETE_EXISTING_FOLDERS and not _args.output_root and not DRY_RUN \
+        and _args.start_level <= 1 <= _args.end_level:
+    # Without --output_root, the deletion before Level 1 would remove the team's CMIP6 tc_risk and CLIMADA input folders
+    print("ERROR: a CMIP6 run from Level 1 deletes the existing CMIP6 folders. Give --output_root for a new run, or "
+          "--keep_existing.")
+    sys.exit(1)
 PYTHON_CMD = f"env {' '.join(_task_env)} {_args.worker_python}"
 
 IS_ERA5 = DATA_SOURCE == "era5"
@@ -524,17 +562,27 @@ if STARTING_LEVEL <= 1 and ENDING_LEVEL >= 1:
                       f"Remove it by hand to regenerate.")
                 sys.exit(1)
             print(f"\nTask assignments already exist and match: {output_file}")
+    elif _args.output_root:
+        # CMIP6 in a new output root: write where Level 4 (05_run_basin_tc_risk.py) and CLIMADA read it
+        output_file = rfc.CLIMADA_INPUT_PATH / DATA_SOURCE / "level_4_task_assignments.csv"
+        if output_file.exists() and not DRY_RUN:
+            existing = pd.read_csv(output_file, keep_default_na=False)
+            if not existing.equals(assignments_df):
+                print(f"\nERROR: {output_file} exists with different assignments; left as is.")
+                sys.exit(1)
+            print(f"\nTask assignments already exist and match: {output_file}")
     else:
         output_file = TC_RISK_INPUT_PATH / DATA_SOURCE / "level_4_task_assignments.csv"
     level4_assignments_df = assignments_df  # Level 4 uses these directly (also in a dry run)
-    if DRY_RUN and IS_ERA5:
+    _no_write_on_dry_run = IS_ERA5 or bool(_args.output_root)
+    if DRY_RUN and _no_write_on_dry_run:
         print(f"\nDRY RUN: would write {output_file}")
     elif not output_file.exists() or not IS_ERA5:
         output_file.parent.mkdir(parents=True, exist_ok=True)
         assignments_df.to_csv(output_file, index=False)
-    
+
     total_tasks = assignments_df['task_id'].nunique()
-    print(f"\n✅ Task assignments{' (not written: dry run)' if DRY_RUN and IS_ERA5 else ' file'}:")
+    print(f"\n✅ Task assignments{' (not written: dry run)' if DRY_RUN and _no_write_on_dry_run else ' file'}:")
     print(f"   File: {output_file}")
     print(f"   Total tasks: {total_tasks}")
     print(f"   Total rows: {len(assignments_df)}")
@@ -556,7 +604,7 @@ tool = Tool(name=tool_name)
 
 workflow = tool.create_workflow(
     name=f"{tool_name}_workflow_{wf_uuid}",
-    max_concurrently_running=5000,
+    max_concurrently_running=_args.max_concurrent,
 )
 
 # Set Default Compute Resources
@@ -778,8 +826,18 @@ if DELETE_EXISTING_FOLDERS and STARTING_LEVEL <= 1 and ENDING_LEVEL >= 1:
     else:
         print(f"   (No directories needed deletion)")
 
+# ========== PERIODS WHOSE ENVIRONMENT FILES ARE ALREADY IN PLACE (--skip_env_done) ==========
+env_done = set()
+if _args.skip_env_done:
+    env_done = {(t['model'], t['variant'], t['scenario'], t['time_period']) for t in tasks_to_run
+                if utils.check_level3_output_finished(t['model'], t['variant'], t['scenario'], t['time_period'],
+                                                      TC_RISK_OUTPUT_PATH / DATA_SOURCE)}
+    print(f"\n--skip_env_done: {len(env_done)} of {len(tasks_to_run)} periods already have env_wnd/thermo files; "
+          f"Levels 2-3 run for the other {len(tasks_to_run) - len(env_done)}")
+
 # ========== LEVELS 1 & 2 ==========
 level2_tasks_dict = {}
+folder_tasks_dict = {}
 if STARTING_LEVEL <= 2:
     for task_info in tasks_to_run:
         model_name = task_info['model']
@@ -800,13 +858,14 @@ if STARTING_LEVEL <= 2:
                 time_period=time_period_str,
             )
             all_tasks.append(folder_task)
+            folder_tasks_dict[mvst_key] = folder_task
         else:
             folder_task = None
 
         # --- LEVEL 2: PROCESS RAW FILES TO TIME-PERIOD FILES ---
         process_tasks_for_this_mvst_combo = []
-        
-        if STARTING_LEVEL <= 2 and ENDING_LEVEL >= 2:
+
+        if STARTING_LEVEL <= 2 and ENDING_LEVEL >= 2 and mvst_key not in env_done:
             for variable in rfc.VARIABLES[DATA_SOURCE]:
                 detail_lookup_key = (model_name, variant_name, scenario_name, variable)
                 details = variable_detail_map.get(detail_lookup_key)
@@ -861,7 +920,9 @@ if STARTING_LEVEL <= 3 and ENDING_LEVEL >= 3:
         tasks_for_level3 = level3_tasks_to_create
     else:
         tasks_for_level3 = tasks_to_run
-    
+    tasks_for_level3 = [t for t in tasks_for_level3
+                        if (t['model'], t['variant'], t['scenario'], t['time_period']) not in env_done]
+
     for task_info in tasks_for_level3:
         model_name = task_info['model']
         variant_name = task_info['variant']
@@ -904,7 +965,7 @@ if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
     # Check if level_4_task_assignments.csv exists
     level_4_task_assignments_path = rfc.CLIMADA_INPUT_PATH / DATA_SOURCE / "level_4_task_assignments.csv"
 
-    if IS_ERA5 and level4_assignments_df is not None:
+    if (IS_ERA5 or _args.output_root) and level4_assignments_df is not None:
         pass  # made by STEP 4C in this run
     elif not level_4_task_assignments_path.exists():
         print(f"\n⚠️  ERROR: level_4_task_assignments.csv not found at {level_4_task_assignments_path}")
@@ -920,7 +981,7 @@ if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
     print(f"\nUsing task assignments from {level_4_task_assignments_path}")
     
     # Read task assignments CSV to determine resources per task
-    if IS_ERA5 and level4_assignments_df is not None:
+    if (IS_ERA5 or _args.output_root) and level4_assignments_df is not None:
         df_assignments = level4_assignments_df
     else:
         df_assignments = pd.read_csv(level_4_task_assignments_path, keep_default_na=False)
@@ -996,6 +1057,9 @@ if STARTING_LEVEL <= 4 and ENDING_LEVEL >= 4:
                 mvst_key = (model, variant, scenario, time_period)
                 if mvst_key in level3_tasks_dict:
                     dependencies.append((basin_task, level3_tasks_dict[mvst_key]))
+                elif mvst_key in folder_tasks_dict:
+                    # No Level 3 here (--skip_env_done): wait for this period's folders
+                    dependencies.append((basin_task, folder_tasks_dict[mvst_key]))
     
     print(f"Created {n_level4_created} task-based Level 4 tasks (of {total_tasks} in the task list)")
 

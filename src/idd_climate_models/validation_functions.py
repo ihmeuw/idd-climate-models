@@ -831,6 +831,8 @@ def validate_all_model_variants_in_source(validation_dict, verbose=True, strict_
 
     source_path = os.path.join(MODEL_ROOT, data_type, io_data_type, data_source)
     log_path = os.path.join(source_path, LOG_FILENAME)
+    if rfc.VALIDATION_LOG_ROOT is not None:  # a run with its own output root keeps its logs there
+        log_path = os.path.join(rfc.VALIDATION_LOG_ROOT, data_type, io_data_type, data_source, LOG_FILENAME)
     validation_dict['log_path'] = log_path
     
     if verbose:
@@ -927,6 +929,8 @@ def analyze_incomplete_variables(incomplete_dict, save_csv=False):
 
     source_path = os.path.join(MODEL_ROOT, data_type, io_data_type, data_source)
     log_path = os.path.join(source_path, LOG_FILENAME)
+    if rfc.VALIDATION_LOG_ROOT is not None:  # a run with its own output root keeps its logs there
+        log_path = os.path.join(rfc.VALIDATION_LOG_ROOT, data_type, io_data_type, data_source, LOG_FILENAME)
 
     records = []
     
