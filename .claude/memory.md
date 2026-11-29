@@ -1761,3 +1761,33 @@ E. Follow-ups: IBTrACS deaths file rebuild with tc_risk basins; EP near-coast fo
 - Death model: no new bedalton deaths file (latest PSH_20261105); bcreiner notes unchanged since 27 Oct; approx v2 correction done,
   v3 needs bcreiner's staged 2026_10_26 files.
 - Branch feature/mfiking/cmip6_10draw_bins_test: 12 code files modified, uncommitted.
+
+## 29 Nov ~10:40 - commits + v2 cleanup
+- Committed (local branch, not pushed): 3bea84b bin-fix options, 519c545 orchestrator output root/bins/draws, 6ccb3e2 CLIMADA
+  CMIP6_VARIANT + N_DRAWS, f987589 session notes. Tree clean.
+- Copied stage4b_v2(_admin1)/_consolidated/{storm_exposure_all.parquet,parts_manifest.jsonl} to scratch death_adjust/v2_frames/
+  (cmp identical, 1.7G); approx_death_adjustment.py FRAMES now point there -> team v2 delete can run on the full list.
+- Team delete: gave user paste-ready resubmit (same 12 TARGETS, all.q 3 days, ~460k files/h at batch 500); user submits.
+- Clarified: CMIP6 v4 tc_risk/CLIMADA waits ONLY on bcreiner's bin decision; bedalton's basins_standard file gates the
+  death-model refit (needed for v4 deaths), not the storm runs.
+- 29 Nov ~10:55: Monday blocker Slack draft (user's bullets, tightened): slack_drafts/2026-11-30_cmip6_v4_blocker.txt (3 issues as
+  questions + "we suggest all three; 10-draw test ran; start as soon as you decide"). Numbers from 22 Nov review (7 runs first
+  bin 1965-74, 0.6x, 37% floored, NA factor 5.66->7.75, breaks moved 23/32). ERA5 rebin + bedalton lines offered as optional.
+- 29 Nov ~11:10: 10-draw track check (cmip6_10draw_test/track_check.py -> track_check_periods.csv, track_check_output.txt):
+  storms/yr == given int count in 3633/3633 test and 3668/3668 v3 basin-periods (draws 0-9, no files missing); per-storm LMI
+  38.54 vs 38.64 kt v3 (every basin within ~0.4%; new periods 38.36, EP new 37.73 vs 38.15 = -1.1%); share >=64 kt 7.9 vs 8.0%;
+  hist storms/yr 85.1 vs 85.3; 1970-74/1975-2014 (7 runs) 1.05 vs 0.59 (CMCC 99 vs 60/yr); NA ssp585 2081-2100/1970-2014
+  1.43 (0.25-2.25) vs v3 1.10 (0.69-1.51). 1981/3633 basin-periods share v3 years. Added paragraph to Monday blocker draft.
+- 29 Nov ~11:25: branch review. Linear lineage main(eeff05a, Feb 20) -> origin/climada_06_03_2026 (+40) -> local climada_06_03_2026
+  (+62) -> climada_no_zarr_merge (+108) -> cmip6_10draw_bins_test (+112, HEAD). Contained in HEAD: climada_06_03_2026,
+  climada_no_zarr_merge, stage0, stage2, stage3 (=main), climada_outputs, origin/no_zarr + with_zarr (bcreiner's, leave).
+  1 unique commit each, superseded (folders removed e6ae1f7 Jun 3): feature/daily_exposure 84d6987, modified_climada_process
+  1369279, mfiking/stage4 c5b9645 (PR #4 head; no remote branch). PRs 1-3 heads = old merged branches; no PR on climada_06_03_2026.
+  Proposed: rename HEAD -> one branch (e.g. feature/mfiking/storms_v4) + push; delete contained local branches; tag archive/* then
+  delete the 3 prototypes; remote deletes (climada_06_03_2026, climada_outputs, daily_exposure) user's call. Awaiting go-ahead.
+- 29 Nov ~11:40: BRANCH CONSOLIDATION DONE (user: go ahead, never push to main). Renamed cmip6_10draw_bins_test ->
+  feature/mfiking/storms_v4, pushed (origin matches f987589, upstream set). origin/main untouched (eeff05a). Deleted on GitHub
+  (each verified ancestor of storms_v4): feature/mfiking/climada_06_03_2026, feature/climada_outputs, feature/daily_exposure.
+  Local: only main + storms_v4. Annotated LOCAL tags (not pushed) archive/{daily_exposure 84d6987, modified_climada_process
+  1369279, stage4 c5b9645}; deleted those branches + 6 contained ones. Remote left: bcreiner's no_zarr, with_zarr.
+  Always push with explicit refspec (push.default unset). memory.md edits since f987589 uncommitted.
