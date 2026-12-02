@@ -2,7 +2,7 @@
 Generate storm_draw_admin0_count_v3.parquet
 
 For each (storm_draw, source_id, variant_label, experiment_id, batch_year, basin) task:
-  - n_storms_in_batch: count of storm_XXXX dirs in the base stage1 zarr
+  - n_storms_in_batch: count of storm_XXXX dirs in the base (draw 0) stage1 zarr, else the first draw that has one, else 0
   - estimated_storms_per_year: n_storms_in_batch / num_years_in_batch
   - num_admin0_first_year: unique admin0 regions in the first-year PAF raster
   - num_years_in_batch / estimated_admin0_total: derived
@@ -181,7 +181,15 @@ def count_storms_in_batch(
         / batch_year / basin / "intensity" / zarr_name
     )
     if not zarr_path.exists():
-        raise FileNotFoundError(f"Stage1 zarr not found: {zarr_path}")
+        # Stage 1 writes no store for a draw in which no storm has intensity (common in short periods with
+        # 1-2 storms a year): use the first draw that has one (_e0 = draw 1, ...), else 0 storms.
+        # Stage 3 takes only the combo list from this table, not the count.
+        stem = zarr_name[: -len(".zarr")]
+        others = sorted(zarr_path.parent.glob(f"{stem}_e*.zarr"),
+                        key=lambda p: int(p.name[len(stem) + 2: -len(".zarr")]))
+        if not others:
+            return 0
+        zarr_path = others[0]
     return sum(1 for f in zarr_path.iterdir() if f.is_dir() and f.name.startswith("storm_"))
 
 
