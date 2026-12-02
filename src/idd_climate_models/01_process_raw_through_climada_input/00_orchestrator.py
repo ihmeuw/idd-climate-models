@@ -119,6 +119,13 @@ _parser.add_argument("--skip_env_done", action="store_true",
                           "tc_risk output folder; Level 1 and Level 4 still cover every period")
 _parser.add_argument("--max_concurrent", type=int, default=5000,
                      help="most tasks running at once in the jobmon workflow (default 5000)")
+_parser.add_argument("--l4_memory", default=None,
+                     help=f"CMIP6 Level 4 job memory, also the dask total split over the {rfc.tc_risk_n_procs} workers "
+                          f"(default {hard_coded_level_4_memory}). The 10-draw test used at most 6.4 GB per task "
+                          "(mean 4.7), so 12G leaves 2.7 GB per worker")
+_parser.add_argument("--l2_day_memory", default=None,
+                     help="CMIP6 Level 2 memory for daily variables (ua, va) instead of resource_functions."
+                          "get_level2_resources (80G for periods of <= 10 years); the 10-draw test used at most 24.5 GB")
 _args = _parser.parse_args()
 DATA_SOURCE = _args.data_source
 STARTING_LEVEL = _args.start_level
@@ -127,6 +134,11 @@ DRY_RUN = _args.dry_run
 DRAWS_PER_BATCH = _args.draws_per_batch
 if _args.keep_existing:
     DELETE_EXISTING_FOLDERS = False
+if _args.l4_memory:
+    hard_coded_level_4_memory = hard_coded_level_4_dask_memory = _args.l4_memory
+    print(f"Level 4 memory (job and dask total): {hard_coded_level_4_memory}")
+if _args.l2_day_memory:
+    print(f"Level 2 memory for daily variables: {_args.l2_day_memory}")
 # Every task command starts with this: the chosen python, with this repo's src importable, plus any
 # path settings the tasks must share with this orchestrator (read when constants is imported)
 _task_env = [f"PYTHONPATH={SRC_ROOT}"]
@@ -883,6 +895,8 @@ if STARTING_LEVEL <= 2:
                     resources = {"cores": 1, **ERA5_RESOURCES[variant_name]["l2"]}
                 else:
                     resources = get_level2_resources(time_period_str, variable, frequency)
+                    if _args.l2_day_memory and 'day' in frequency.lower():
+                        resources = {**resources, "memory": _args.l2_day_memory}
 
                 process_task = process_variable_template.create_task(
                     compute_resources={

@@ -36,6 +36,13 @@ suffix (stage1_v3_era5_fix, stage3_v3_admin0_era5_fix).
          inputs from tropical-storms/cmip6_10draw_bins_test/climada/input/cmip6, outputs stage1_cmip6_fixbins_10draw,
          stage3_cmip6_fixbins_10draw_admin0, ...; same storm draw table, each storm draw the mean of 10 tc_risk draws.
 
+  cmip6 with CMIP6_VARIANT=v4: PRODUCTION CMIP6 v4 run (100 draws) on the time bins from
+         00_create_cmip6_time_bins.py --counts_suffix americas_fix --fixed (storm_counts/cmip6_v4); inputs from
+         tropical-storms/cmip6_v4/climada/input/cmip6, outputs stage1_cmip6_v4, stage3_cmip6_v4_admin0, ...;
+         1965-1969 is still its own period, so the baseline batch is unchanged.
+  cmip6 with CMIP6_VARIANT=v4_10draw: 10-draw test of the v4 run (2026-12-01), same bins; inputs from
+         tropical-storms/cmip6_v4_10draw_test/climada/input/cmip6, outputs stage1_cmip6_v4_10draw, ...
+
 N_DRAWS is the number of tc_risk draws per basin-period the stages expect (100, or 10 for the test run).
 
 Launch a stage for ERA5 with:  CLIMADA_SOURCE=era5 python 0X_..._launcher.py
@@ -100,13 +107,15 @@ if IS_ERA5:
         if "ERA5_CLIMADA_INPUT_ROOT" in os.environ else "") + " python"
     N_DRAWS = 100
 else:
-    # CMIP6_VARIANT: v3 (default, the production run) or fixbins_10draw (test run, see the docstring)
+    # CMIP6_VARIANT: v3 (default, the production run), fixbins_10draw / v4_10draw (test runs) or v4 (see the docstring)
     CMIP6_VARIANT = os.environ.get("CMIP6_VARIANT") or "v3"
     _CMIP6_VARIANTS = {
         # variant: (input root, output tag, tc_risk draws per basin-period)
         "v3": (CLIMADA_ROOT / "input" / "cmip6", "v3", 100),
         "fixbins_10draw": (MODEL_ROOT / "cmip6_10draw_bins_test" / "climada" / "input" / "cmip6",
                            "cmip6_fixbins_10draw", 10),
+        "v4": (MODEL_ROOT / "cmip6_v4" / "climada" / "input" / "cmip6", "cmip6_v4", 100),
+        "v4_10draw": (MODEL_ROOT / "cmip6_v4_10draw_test" / "climada" / "input" / "cmip6", "cmip6_v4_10draw", 10),
     }
     if CMIP6_VARIANT not in _CMIP6_VARIANTS:
         raise ValueError(f"CMIP6_VARIANT must be one of {sorted(_CMIP6_VARIANTS)}, got {CMIP6_VARIANT!r}")

@@ -15,7 +15,7 @@ Method (the v3 method; each step checked by --validate):
   - factor per (model, variant, basin) = sum IBTrACS / sum floored historical counts over --ref_years; the same factor
     scales that model-variant's SSPs
   - scaled_basin = floored x factor (scaled_global, kept for the v3 layout, is the same number)
-  - BayesPoisson bins per model/variant/scenario on scaled_basin, breaks shared by all basins
+  - BayesPoisson bins per model/variant/scenario on scaled_basin, breaks shared by all basins and GL
     (BayesPoissonBinner in 00_create_era5_te_bins.py, --min_size/--max_size years)
   - max_bin_5: each bin split into periods of at most --max_bin years (time_period_functions.split_period); every
     period keeps its bin's counts, bin_idx and bin_size
@@ -29,24 +29,34 @@ Writes (create-only) to --out_dir, with v3's file names so the pipeline only nee
   periods_vs_v3.csv (not with --validate)     every v4 period against v3's: same years in v3 (tc_risk environment
                                               fields reusable), int counts per basin changed; plus v3 periods v4 drops
 
-Method fixes (off by default; --fixed turns on all three). From the review "Three issues in the CMIP6 time bins"
-(2026-11-22); they are proposals, not yet the agreed method:
+Method fixes (off by default). From the review "Three issues in the CMIP6 time bins" (2026-11-22) and the seed tests
+with bcreiner (2026-11-30, /mnt/share/scratch/users/mfiking/cmip6_v4_bins/seed_tests):
   --missing_years missing  a year with no rows in a count file (1965-1969 in the seven historical files that start in
                            1970; 2018 in EC-Earth3 ssp585) is missing, not 0 floored to 1. Factors sum IBTrACS and
                            GCM counts over the reference years the run has data for; the series and its bins use only
                            years with data, then each bin is stretched over the gap years next to it (the first bin back
                            to 1965), so the periods still cover 1965-2014 and 2015-2100
-  --floor bin              no floor on yearly counts: factor = IBTrACS sum / raw sum, and the floor (--clip, GL --gl_clip)
-                           applies to each bin's final count
+  --floor bin              no floor on yearly counts: factor = IBTrACS sum / raw sum (multiply first), and the floor
+                           (--clip, GL --gl_clip) applies to each bin's final count
   --breaks_on raw          BayesPoisson finds the breaks on the unscaled counts; each bin's mean is then the mean of the
                            scaled series (unscaled x factor) over the bin
+  --breaks_by basin        a separate BayesPoisson fit for each of the seven basins; GL is not fitted, so it moves no
+                           breaks. A run's periods are cut at every basin's breaks (tc_risk's environment fields are per
+                           period, shared by all basins) and each basin's count in a period is its own bin's mean. The
+                           long files keep one row per period and basin, plus that basin's own bin (basin_bin_idx,
+                           basin_bin_start, basin_bin_end); GL's count is the scaled GL mean over the period
+  --ref_years 1980 2014    multiplier window: IBTrACS is complete from 1980, and later starts leave the sparse models
+                           too few NA storms for a stable multiplier
+  --fixed                  the recommended v4 method (2026-12-01): all four fixes above and --ref_years 1980 2014 (an
+                           explicit --ref_years wins). The 10-draw tc_risk test of 2026-11-29 used the first three fixes
+                           with shared breaks and 1965-2014: --missing_years missing --floor bin --breaks_on raw
   With any fix on, the historical 1965-1969 batch (CLIMADA's baseline, dropped by source_config.drop_baseline) is kept
   as its own period, as in v3; the rest of each bin is split into periods of at most --max_bin years.
 
 Run (climada_env):
   python 00_create_cmip6_time_bins.py --validate --out_dir <empty scratch folder>
-  python 00_create_cmip6_time_bins.py --counts_suffix americas_fix --out_dir /mnt/team/rapidresponse/pub/tropical-storms/storm_counts/cmip6_v4
-  python 00_create_cmip6_time_bins.py --counts_suffix americas_fix --fixed --out_dir <empty folder>
+  python 00_create_cmip6_time_bins.py --counts_suffix americas_fix --fixed --out_dir /mnt/team/rapidresponse/pub/tropical-storms/storm_counts/cmip6_v4
+  (v3 method on the new counts: drop --fixed)
 """
 import argparse
 import glob
@@ -186,32 +196,59 @@ def make_bins(combined, min_size, max_size):
     return long_df, _bins.to_wide(long_df, KEYS)
 
 
-def make_bins_fixed(combined, min_size, max_size, breaks_on, floor_bins, clip, gl_clip):
+def fit_bins(piv, min_size, max_size, y0, y1):
+    """BayesPoisson bins on piv (years with data x series) as (start, end, data_start, data_end): data_start-data_end
+    are the data years the fit put in the bin, start-end the bin stretched over the gap years next to it so the bins
+    tile y0-y1 (the first back to y0, each to the year before the next starts)."""
+    det = _bins.BayesPoissonBinner(piv, min_size=min_size, max_size=max_size)
+    bins = det._compute_fit_metrics(det.run_bayes_poisson())["bins"]
+    starts = [y0] + [int(b["start_year"]) for b in bins[1:]]
+    ends = [st - 1 for st in starts[1:]] + [y1]
+    return [(a, z, int(b["start_year"]), int(b["end_year"])) for a, z, b in zip(starts, ends, bins)]
+
+
+def make_bins_fixed(combined, min_size, max_size, breaks_on, floor_bins, clip, gl_clip, breaks_by="shared"):
     """Bins with the method fixes. Breaks from BayesPoisson on unscaled_storms (breaks_on='raw') or scaled_basin
     ('scaled'), over the years with data; each bin's mean and MAE from the scaled series over its data years; bins
     then stretched over neighbouring gap years so they tile the scenario's full year range; floor_bins floors each
-    bin's mean and int count at clip (GL gl_clip). Same long rows as bin_rows."""
+    bin's mean and int count at clip (GL gl_clip). Same long rows as bin_rows.
+    breaks_by='basin': a separate fit for each of the seven basins (GL not fitted). tc_risk's environment fields are per
+    period and shared by all basins, so a run's bins (bin_idx) are its segments between every basin's breaks, and each
+    basin's row in a segment carries that basin's own bin (mean, int, MAE; basin_bin_idx/_start/_end). GL has no breaks
+    of its own: its row is the mean of the scaled GL series over the segment's data years."""
     col = "unscaled_storms" if breaks_on == "raw" else "scaled_basin"
     rows = []
     for (m, v, s), g in combined.groupby(KEYS, sort=True):
         y0, y1 = HIST_YEARS if s == "historical" else SSP_YEARS
         piv = g.pivot(index="year", columns="basin", values=col).sort_index().astype(float)
         sc = g.pivot(index="year", columns="basin", values="scaled_basin").sort_index().astype(float)
-        det = _bins.BayesPoissonBinner(piv, min_size=min_size, max_size=max_size)
-        bins = det._compute_fit_metrics(det.run_bayes_poisson())["bins"]
-        starts = [y0] + [int(b["start_year"]) for b in bins[1:]]
-        ends = [st - 1 for st in starts[1:]] + [y1]  # each bin runs to the year before the next starts
-        for i, b in enumerate(bins):
-            seg = sc.loc[int(b["start_year"]):int(b["end_year"])]
+        if breaks_by == "shared":
+            segs = fit_bins(piv, min_size, max_size, y0, y1)
+            own = {basin: segs for basin in sc.columns}
+        else:
+            own = {b: fit_bins(piv[[b]], min_size, max_size, y0, y1) for b in BASINS}
+            cuts = sorted({a for b in BASINS for a, *_ in own[b]})
+            ends = [c - 1 for c in cuts[1:]] + [y1]
+            segs = []
+            for a, z in zip(cuts, ends):  # every segment holds data years: each cut is a fitted bin's first data year
+                yrs = sc.index[(sc.index >= a) & (sc.index <= z)]
+                segs.append((a, z, int(yrs[0]), int(yrs[-1])))
+            own["GL"] = segs
+        for i, (a, z, _, _) in enumerate(segs):
             for basin in sc.columns:
-                mean = float(seg[basin].mean())
-                mae = float((seg[basin] - mean).abs().mean())
+                j = next(k for k, (ba, bz, _, _) in enumerate(own[basin]) if ba <= a <= bz)  # basin's bin holding a
+                ba, bz, da, dz = own[basin][j]
+                seg = sc.loc[da:dz, basin]
+                mean = float(seg.mean())
+                mae = float((seg - mean).abs().mean())
                 if floor_bins:
                     mean = max(mean, gl_clip if basin == "GL" else clip)
-                rows.append({"model": m, "variant": v, "scenario": s, "method": _bins.METHOD, "bin_idx": i,
-                             "start_year": starts[i], "end_year": ends[i], "bin_size": ends[i] - starts[i] + 1,
-                             "basin": basin, "mean_storms": round(mean, 3), "int_storms": int(round(mean)),
-                             "mae": round(mae, 3)})
+                row = {"model": m, "variant": v, "scenario": s, "method": _bins.METHOD, "bin_idx": i,
+                       "start_year": a, "end_year": z, "bin_size": z - a + 1, "basin": basin,
+                       "mean_storms": round(mean, 3), "int_storms": int(round(mean)), "mae": round(mae, 3)}
+                if breaks_by == "basin":
+                    row.update(basin_bin_idx=j, basin_bin_start=ba, basin_bin_end=bz)
+                rows.append(row)
     long_df = pd.DataFrame(rows)
     return long_df, _bins.to_wide(long_df, KEYS)
 
@@ -272,7 +309,8 @@ def main():
     ap.add_argument("--counts_suffix", default="", help='suffix after "basin_counts" (v4: americas_fix; "" = v3 files)')
     ap.add_argument("--out_dir", type=Path, required=True)
     ap.add_argument("--validate", action="store_true", help="rebuild v3 from the original counts and compare")
-    ap.add_argument("--ref_years", type=int, nargs=2, default=[1965, 2014])
+    ap.add_argument("--ref_years", type=int, nargs=2, default=None,
+                    help="multiplier window (default 1965 2014 as in v3; 1980 2014 with --fixed)")
     ap.add_argument("--clip", type=int, default=1)
     ap.add_argument("--gl_clip", type=int, default=7)
     ap.add_argument("--min_size", type=int, default=_bins.MIN_SIZE)
@@ -284,19 +322,25 @@ def main():
                     help="apply --clip/--gl_clip to each basin-year before scaling (v3) or to each bin's final count")
     ap.add_argument("--breaks_on", choices=["scaled", "raw"], default="scaled",
                     help="series BayesPoisson finds the breaks on: scaled (v3) or unscaled counts")
-    ap.add_argument("--fixed", action="store_true", help="all three fixes: --missing_years missing --floor bin "
-                                                         "--breaks_on raw")
+    ap.add_argument("--breaks_by", choices=["shared", "basin"], default="shared",
+                    help="one BayesPoisson fit on all basins and GL together (v3) or a fit for each basin, GL left out")
+    ap.add_argument("--fixed", action="store_true", help="the recommended v4 method: --missing_years missing --floor bin "
+                                                         "--breaks_on raw --breaks_by basin, --ref_years 1980 2014 "
+                                                         "unless given")
     args = ap.parse_args()
     if args.fixed:
-        args.missing_years, args.floor, args.breaks_on = "missing", "bin", "raw"
-    v3_method = (args.missing_years, args.floor, args.breaks_on) == ("zero", "year", "scaled")
+        args.missing_years, args.floor, args.breaks_on, args.breaks_by = "missing", "bin", "raw", "basin"
+    if args.ref_years is None:
+        args.ref_years = [1980, 2014] if args.fixed else [1965, 2014]
+    v3_method = (args.missing_years, args.floor, args.breaks_on, args.breaks_by) == ("zero", "year", "scaled", "shared")
     if args.validate and args.counts_suffix:
         ap.error("--validate rebuilds v3, which used the original counts: leave --counts_suffix empty")
-    if args.validate and not v3_method:
-        ap.error("--validate rebuilds v3: leave the method fixes off")
+    if args.validate and (not v3_method or args.ref_years != [1965, 2014]):
+        ap.error("--validate rebuilds v3: leave the method fixes off and --ref_years at 1965 2014")
     print(f"Settings: counts suffix '{args.counts_suffix}', reference {args.ref_years[0]}-{args.ref_years[1]}, floor "
           f"{args.clip} (GL {args.gl_clip}), bins {args.min_size}-{args.max_size} years, periods <= {args.max_bin} years")
-    print(f"Method: missing years {args.missing_years}, floor per {args.floor}, breaks on {args.breaks_on} counts"
+    print(f"Method: missing years {args.missing_years}, floor per {args.floor}, breaks on {args.breaks_on} counts, "
+          f"breaks {'per basin (GL left out)' if args.breaks_by == 'basin' else 'shared'}"
           f"{' (v3 method)' if v3_method else ''}")
 
     combined, mult = scale(find_count_files(args.counts_suffix), args.ref_years, args.clip, args.gl_clip,
@@ -305,7 +349,7 @@ def main():
         long_df, wide_df = make_bins(combined, args.min_size, args.max_size)
     else:
         long_df, wide_df = make_bins_fixed(combined, args.min_size, args.max_size, args.breaks_on,
-                                           args.floor == "bin", args.clip, args.gl_clip)
+                                           args.floor == "bin", args.clip, args.gl_clip, args.breaks_by)
     long5 = split_rows(long_df, args.max_bin, keep_baseline=not v3_method)
     wide5 = split_rows(wide_df, args.max_bin, keep_baseline=not v3_method)
 
@@ -346,7 +390,11 @@ def main():
     s = rep.assign(counts_changed=rep.counts_changed != "").groupby(["scenario", "status"]).agg(
         periods=("start_year", "size"), counts_changed=("counts_changed", "sum"))
     print(s.to_string())
-    print("\nFactors (IBTrACS / floored TE, reference years), by model-variant:")
+    if args.breaks_by == "basin":
+        nb = (long_df[long_df.basin != "GL"].groupby(KEYS + ["basin"]).basin_bin_idx.max() + 1).unstack("basin")
+        print(f"\nBins per basin per run (mean over {len(nb)} runs; GL has none of its own):")
+        print(nb.mean().round(2).to_string())
+    print(f"\nFactors (IBTrACS / {'floored ' if args.floor == 'year' else ''}TE, reference years), by model-variant:")
     print(mult.pivot_table(index=["model", "variant"], columns="basin", values="factor").round(3).to_string())
 
 
