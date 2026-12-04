@@ -189,6 +189,12 @@ def run_tracks(year, n_tracks, b, config_dict):
         cpl_fast[i] = coupled_fast.Coupled_FAST(fn_wnd_stat, b, ds_dt_month, config_dict)
         cpl_fast[i].init_fields(lon, lat, chi_month, vpot_month, mld_month, strat_month)
 
+    # Param package (4 Dec 2026): land-share fields for the land effect on PI, one per radius the config uses.
+    land_radii = sorted({p['r_km'] for p in (config_dict.get('land_pi_by_basin') or {}).values() if p})
+    if land_radii:
+        for i in range(12):
+            cpl_fast[i].init_land_share(lon, lat, land_radii)
+
     # Output vectors.
     nt = 0
     n_steps = cpl_fast[0].total_steps
@@ -228,7 +234,10 @@ def run_tracks(year, n_tracks, b, config_dict):
 
             # Discard seeds with increasing probability equatorwards.
             # If PI is less than 35 m/s, do not integrate, but treat as a seed.
-            pi_gen = float(fast.f_vpot.ev(gen_lon, gen_lat))
+            # Param package: the seed's basin settings (drift, random-wind scale, land effect) apply from here; with
+            # the land effect on, the seed test uses PI reduced by nearby land (a seed starts as a developing storm).
+            fast.set_basin_params(basin_ids[basin_idx])
+            pi_gen = fast.pi_at(gen_lon, gen_lat, config_dict['seed_v_init_ms'])
             lat_vort_power = config_dict['lat_vort_power'][basin_ids[basin_idx]]
             prob_lowlat = np.power(np.minimum(np.maximum((np.abs(gen_lat) - config_dict['lat_vort_fac']) / 12.0, 0), 1), lat_vort_power)
             rand_lowlat = np.random.uniform(0, 1, 1)[0]

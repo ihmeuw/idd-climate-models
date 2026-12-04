@@ -36,6 +36,40 @@ class Coupled_FAST(bam_track.BetaAdvectionTrack):
         # Variable drag coefficient
         self.f_Cd = geo.read_drag(basin, namelist_dict)
 
+        # Param package (4 Dec 2026): land effect on PI for developing storms, per-basin drift and random-wind scale.
+        # Off unless the config has the *_by_basin keys; set per seed by set_basin_params.
+        self.land_pi = None          # {'r_km', 'alpha', 'v_ms'} or None
+        self.f_land_share = {}       # r_km -> land share within r_km, on the basin grid
+        self._v_now = None           # current intensity (m/s), for the land effect
+
+    """ Build the land-share fields (one per radius) used by the land effect on PI. """
+    def init_land_share(self, lon, lat, radii):
+        for r in sorted(set(radii)):
+            if r not in self.f_land_share:
+                share = geo.land_share_field(lon, lat, r, self.namelist_dict)
+                lon_b, lat_b, share_b = self.basin.transform_global_field(lon, lat, share)
+                self.f_land_share[r] = RectBivariateSpline(lon_b, lat_b, share_b.T, kx=1, ky=1)
+
+    """ Per-basin settings of the param package for the seed's basin (defaults: tc_risk as published). """
+    def set_basin_params(self, basin_id):
+        cfg = self.namelist_dict
+        self.land_pi = (cfg.get('land_pi_by_basin') or {}).get(basin_id)
+        drift = (cfg.get('beta_drift_by_basin') or {}).get(basin_id)
+        self.u_beta, self.v_beta = drift if drift is not None else (cfg['u_beta'], cfg['v_beta'])
+        self.rw_scale = float((cfg.get('rw_scale_by_basin') or {}).get(basin_id, 1.0))
+
+    """ Land effect on PI: PI x max(0, 1 - alpha x land share within r_km) while the storm is weaker than v_ms. """
+    def _land_factor(self, clon, clat, v):
+        lp = self.land_pi
+        if not lp or v is None or v >= lp['v_ms']:
+            return 1.0
+        share = np.clip(self.f_land_share[lp['r_km']].ev(clon, clat), 0, 1)
+        return np.maximum(0.0, 1.0 - lp['alpha'] * share)
+
+    """ PI at a point for a storm of intensity v (m/s), with the land effect (seed test; no over-land check). """
+    def pi_at(self, clon, clat, v):
+        return float(self.f_vpot.ev(clon, clat).flatten()[0] * self._land_factor(clon, clat, v))
+
     """ Return if over land (True) or ocean (False) """
     def _get_over_land(self, clon, clat):
         # 9/2/2020: Changed to 1 (and not a rounded number), since PI
@@ -63,6 +97,8 @@ class Coupled_FAST(bam_track.BetaAdvectionTrack):
     def _get_current_vpot(self, clon, clat):
         if self._get_over_land(clon, clat):
             return(0)
+        elif self.land_pi:
+            return (self.f_vpot.ev(clon, clat) * self._land_factor(clon, clat, self._v_now)).flatten()[0]
         else:
             return self.f_vpot.ev(clon, clat).flatten()[0]
 
@@ -216,6 +252,7 @@ class Coupled_FAST(bam_track.BetaAdvectionTrack):
     """ Time-derivative of the state vector, y.
     y[0] is longitude, y[1] is latitude, y[2] is v, and y[3] is m."""
     def dydt(self, t, y):
+        self._v_now = y[2]   # for the land effect on PI
         steering_coefs = self._calc_steering_coefs(y[2])
         v_bam, env_wnds = self._step_bam_track(y[0], y[1], t, steering_coefs)
         dLondt = v_bam[0] / constants.earth_R * 180. / np.pi / (np.cos(y[1] * np.pi / 180.))
@@ -254,7 +291,10 @@ class Coupled_FAST(bam_track.BetaAdvectionTrack):
 
         # Create the weights for the beta-advection model (across time).
         self.Fs = self.gen_synthetic_f()
+        if self.rw_scale != 1.0:
+            self.Fs = self.Fs * self.rw_scale   # scales the random part only: winds = mean + chol(cov) @ Fs
         self.Fs_i = interp1d(self.t_s, self.Fs, axis = 1)
+        self._v_now = v   # for the land effect on PI (genesis ventilation test and initial m)
 
         # If the ventilation index is above some threshold, do not integrate.
         S = self._calc_S(self._env_winds(clon, clat, 0))

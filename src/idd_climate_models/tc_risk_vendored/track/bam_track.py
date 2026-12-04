@@ -57,6 +57,7 @@ class BetaAdvectionTrack:
         self.T_Fs = namelist_dict['T_days']*24*60*60    # 15-day period of the fourier series
         self.u_beta = namelist_dict['u_beta']           # zonal beta drift speed
         self.v_beta = namelist_dict['v_beta']           # meridional beta drift speed
+        self.rw_scale = 1.0                             # random-wind scale (param package; 1.0 = as published)
         self.nLvl = len(namelist_dict['steering_levels'])
         self.nWLvl = self.nLvl * 2
         self.dt_start = dt_start.astype('datetime64[ns]')
@@ -196,6 +197,8 @@ class BetaAdvectionTrack:
 
         # Create the weights for the beta-advection model (across time).
         self.Fs = self.gen_synthetic_f()
+        if self.rw_scale != 1.0:
+            self.Fs = self.Fs * self.rw_scale   # scales the random part only: winds = mean + chol(cov) @ Fs
         self.Fs_i = interp1d(self.t_s, self.Fs, axis = 1)
 
         track = np.full((self.total_steps+1, 2), np.nan)

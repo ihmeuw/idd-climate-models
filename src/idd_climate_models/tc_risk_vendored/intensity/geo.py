@@ -63,7 +63,7 @@ def read_bathy(basin, config_dict):
     _initialize_cache(config_dict)
     
     # Create cache key based on basin name
-    cache_key = basin.__class__.__name__
+    cache_key = getattr(basin, 'basin_id', basin.__class__.__name__)   # per basin (was the class name for all basins)
     
     # Return from cache if already processed
     if cache_key in _bathy_cache:
@@ -93,7 +93,7 @@ def read_land(basin, config_dict):
     _initialize_cache(config_dict)
     
     # Create cache key based on basin name
-    cache_key = basin.__class__.__name__
+    cache_key = getattr(basin, 'basin_id', basin.__class__.__name__)   # per basin (was the class name for all basins)
     
     # Return from cache if already processed
     if cache_key in _land_cache:
@@ -123,7 +123,7 @@ def read_drag(basin, config_dict):
     _initialize_cache(config_dict)
     
     # Create cache key based on basin name
-    cache_key = basin.__class__.__name__
+    cache_key = getattr(basin, 'basin_id', basin.__class__.__name__)   # per basin (was the class name for all basins)
     
     # Return from cache if already processed
     if cache_key in _drag_cache:
@@ -148,3 +148,45 @@ def read_drag(basin, config_dict):
     _drag_cache[cache_key] = f_Cd
     
     return f_Cd
+
+
+# Share of land within a radius, for the land effect on potential intensity of developing storms (param package,
+# 4 Dec 2026). Same computation as the tuning (idd-climate-models notebooks/tc_risk_fixes_lib.py land_share).
+_land_share_cache = {}
+
+def land_share_field(lon, lat, r_km, config_dict):
+    """Share of land within r_km of each point of the (lat, lon) grid, from tc_risk's 0.125 deg land mask averaged to
+    0.25 deg. Returns an array [lat, lon] in 0-1. Cached per radius and grid."""
+    key = (float(r_km), len(lon), len(lat), float(lon[0]), float(lat[0]))
+    if key in _land_share_cache:
+        return _land_share_cache[key]
+    _initialize_cache(config_dict)
+    L = np.asarray(_land_cache['_raw_land']).astype(np.float32)
+    llat, llon = np.asarray(_land_cache['_raw_lat']), np.asarray(_land_cache['_raw_lon'])
+    L = L[: (L.shape[0] // 2) * 2, : (L.shape[1] // 2) * 2]
+    L = L.reshape(L.shape[0] // 2, 2, L.shape[1] // 2, 2).mean((1, 3))
+    glat = llat[: (len(llat) // 2) * 2].reshape(-1, 2).mean(1)
+    glon = llon[: (len(llon) // 2) * 2].reshape(-1, 2).mean(1)
+    dl = abs(glat[1] - glat[0]) * 111.2
+    k = int(np.ceil(r_km / dl))
+    kx = int(np.ceil(r_km / (dl * 0.5)))   # wide enough up to 60 deg latitude
+    acc = np.zeros_like(L)
+    cnt = np.zeros_like(L)
+    coslat = np.cos(np.radians(glat))[:, None]
+    for dy in range(-k, k + 1):
+        Ly = np.roll(L, dy, axis=0)
+        vy = np.ones(L.shape[0], bool)
+        if dy > 0:
+            vy[:dy] = False
+        elif dy < 0:
+            vy[dy:] = False
+        for dx in range(-kx, kx + 1):
+            inside = ((dy * dl) ** 2 + (dx * dl * coslat) ** 2 <= r_km ** 2) & vy[:, None]
+            if inside.any():
+                acc += np.where(inside, np.roll(Ly, dx, axis=1), 0)
+                cnt += inside
+    share = acc / np.maximum(cnt, 1)
+    f = interp2d(glat, glon, share, kx=1, ky=1)
+    out = np.clip(f(lat, np.asarray(lon) % 360), 0, 1)
+    _land_share_cache[key] = out
+    return out

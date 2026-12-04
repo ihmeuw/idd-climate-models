@@ -1,0 +1,80 @@
+{
+  "param_package": "v3",
+  "description": "tc_risk parameter package v3, adopted 4 Dec 2026: the paper's fitted values (steering weights, PI_reduc 0.8; unchanged here) plus four settings the paper did not fit, per basin. Random-wind scale and drift set from ERA5 measurement within their uncertainty; land effect on PI and boundary-layer depth tuned to IBTrACS (ERA5 0.25 v4, 1991-2020). Source: tc_risk_diag/package_v3.json.",
+  "atm_bl_depth": {
+    "EP": 1000.0,
+    "WP": 1200.0
+  },
+  "beta_drift_by_basin": {
+    "EP": [
+      -1.8,
+      2.1
+    ],
+    "NA": [
+      -0.47,
+      2.87
+    ],
+    "WP": [
+      0.22,
+      1.37
+    ],
+    "AU": [
+      0.48,
+      2.4
+    ],
+    "SI": [
+      0.79,
+      1.71
+    ],
+    "NI": [
+      -1.02,
+      2.6
+    ],
+    "SP": [
+      0.08,
+      2.47
+    ]
+  },
+  "rw_scale_by_basin": {
+    "EP": 0.7,
+    "NA": 0.71,
+    "WP": 0.59,
+    "AU": 0.68,
+    "SI": 0.72,
+    "NI": 0.83,
+    "SP": 0.7
+  },
+  "land_pi_by_basin": {
+    "EP": {
+      "r_km": 200,
+      "alpha": 1.5,
+      "v_ms": 12.0
+    },
+    "NA": {
+      "r_km": 200,
+      "alpha": 1.0,
+      "v_ms": 12.0
+    },
+    "WP": null,
+    "AU": {
+      "r_km": 100,
+      "alpha": 1.5,
+      "v_ms": 12.0
+    },
+    "SI": {
+      "r_km": 300,
+      "alpha": 1.5,
+      "v_ms": 12.0
+    },
+    "NI": {
+      "r_km": 200,
+      "alpha": 1.5,
+      "v_ms": 12.0
+    },
+    "SP": {
+      "r_km": 100,
+      "alpha": 1.5,
+      "v_ms": 12.0
+    }
+  }
+}

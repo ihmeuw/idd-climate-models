@@ -14,6 +14,25 @@ def load_default_config():
         return json.load(f)
 
 
+def apply_param_package(config, name):
+    """Overlay a named parameter package (param_packages/<name>.json) on a config dict, in place.
+    Dict-valued settings that exist in the config (atm_bl_depth) are merged per basin; other keys are set. Packages:
+      v3  (adopted 4 Dec 2026) the paper's fitted values plus four per-basin settings the paper did not fit: land effect
+          on PI (land_pi_by_basin), drift (beta_drift_by_basin), random-wind scale (rw_scale_by_basin) and boundary-layer
+          depth (atm_bl_depth). Without a package, tc_risk runs as published."""
+    path = Path(__file__).parent / 'param_packages' / f'{name}.json'
+    with open(path, 'r') as f:
+        pkg = json.load(f)
+    for key, val in pkg.items():
+        if key == 'description':
+            continue
+        if isinstance(val, dict) and isinstance(config.get(key), dict):
+            config[key] = {**config[key], **val}
+        else:
+            config[key] = val
+    return config
+
+
 def create_tc_risk_config(
     model: str,
     variant: str,
@@ -23,7 +42,8 @@ def create_tc_risk_config(
     base_directory: str,
     output_directory: str,
     n_procs: int = 10,
-    dataset_type: str = "CMIP6"
+    dataset_type: str = "CMIP6",
+    param_package: str = None
 ):
     """
     Create a TC-risk configuration dictionary for a specific job.
@@ -38,6 +58,7 @@ def create_tc_risk_config(
         output_directory: Path to output directory
         n_procs: Number of processes for parallelization
         dataset_type: 'CMIP6' or 'ERA5'
+        param_package: name of a parameter package to apply (e.g. 'v3'); None = tc_risk as published
     
     Returns:
         dict: Complete configuration dictionary ready to pass to vendored functions
@@ -69,6 +90,8 @@ def create_tc_risk_config(
         'scenario': scenario,
         'time_period': time_period,
     })
+    if param_package:
+        apply_param_package(config, param_package)
     
     return config
 

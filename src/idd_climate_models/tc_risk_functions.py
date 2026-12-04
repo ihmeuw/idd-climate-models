@@ -165,7 +165,10 @@ def create_tc_risk_config_dict(args):
         base_directory=base_dir,
         output_directory=output_dir_parent,
         n_procs=rfc.tc_risk_n_procs,
-        dataset_type=dataset_type
+        dataset_type=dataset_type,
+        # Parameter package (tc_risk_vendored/param_packages; e.g. v3): args.tc_risk_package, else env TC_RISK_PACKAGE.
+        # None (default) = tc_risk as published.
+        param_package=getattr(args, 'tc_risk_package', None) or os.environ.get('TC_RISK_PACKAGE') or None,
     )
     
     # Add additional parameters specific to this workflow
