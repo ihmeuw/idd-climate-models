@@ -117,6 +117,9 @@ _parser.add_argument("--keep_existing", action="store_true",
 _parser.add_argument("--skip_env_done", action="store_true",
                      help="Levels 2-3 only for periods whose Level 3 files (env_wnd_*, thermo_*) are not already in the "
                           "tc_risk output folder; Level 1 and Level 4 still cover every period")
+_parser.add_argument("--tc_risk_package", default=None,
+                     help="Level 4: tc_risk parameter package (tc_risk_vendored/param_packages/<name>.json, e.g. v3), "
+                          "passed to every task as TC_RISK_PACKAGE. Default: tc_risk as published")
 _parser.add_argument("--max_concurrent", type=int, default=5000,
                      help="most tasks running at once in the jobmon workflow (default 5000)")
 _parser.add_argument("--l4_memory", default=None,
@@ -171,6 +174,13 @@ if _args.cmip6_time_bins:
         sys.exit(1)
     _task_env.append(f"{rfc.CMIP6_TIME_BINS_ENV}={rfc.TIME_BINS_DF_PATH.parent}")
     print(f"CMIP6 time bins: {rfc.TIME_BINS_DF_PATH.parent}")
+if _args.tc_risk_package:
+    _pkg_file = SRC_ROOT / "idd_climate_models" / "tc_risk_vendored" / "param_packages" / f"{_args.tc_risk_package}.json"
+    if not _pkg_file.exists():
+        print(f"ERROR: tc_risk parameter package not found: {_pkg_file}")
+        sys.exit(1)
+    _task_env.append(f"TC_RISK_PACKAGE={_args.tc_risk_package}")
+    print(f"tc_risk parameter package: {_args.tc_risk_package} ({_pkg_file})")
 if _args.num_draws:
     rfc.NUM_DRAWS = NUM_DRAWS = _args.num_draws
     _task_env.append(f"{rfc.NUM_DRAWS_ENV}={NUM_DRAWS}")
