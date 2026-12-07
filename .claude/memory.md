@@ -1791,3 +1791,500 @@ E. Follow-ups: IBTrACS deaths file rebuild with tc_risk basins; EP near-coast fo
   Local: only main + storms_v4. Annotated LOCAL tags (not pushed) archive/{daily_exposure 84d6987, modified_climada_process
   1369279, stage4 c5b9645}; deleted those branches + 6 contained ones. Remote left: bcreiner's no_zarr, with_zarr.
   Always push with explicit refspec (push.default unset). memory.md edits since f987589 uncommitted.
+- 29 Nov ~11:50: committed notes c64754c and pushed storms_v4 (origin matches); pushed archive/* tags to GitHub (point at 84d6987,
+  1369279, c5b9645). origin/main still eeff05a.
+- 29 Nov ~11:00: team v2 delete RESUMED by user: 16509895 (all.q, start 10:22 29 Nov, limit ends 10:22 2 Dec), same 12 targets.
+  At 10:53 count 0: find is re-walking the dirs emptied by 14775928 (files-then-dirs design) before reaching files. Volume:
+  136.0 TB used 22 Nov 18:20 -> 133.0 TB used / 26.2 TB free 29 Nov (~3 TB net freed for ~31.85M files, ~95 KB/file).
+  User stopped my sampling script (extra lookups slow the delete): estimate only, from df + log (feedback memory saved).
+  Idea for next resubmit: depth-first combined rm/rmdir so restarts skip finished parts + path in progress lines.
+- 29 Nov ~11:10: slow_delete_team.sbatch v2 (backup .bak_20261129 = v1): one pass find -depth -printf '%y %p\0' -> batch of BATCH
+  entries: rm files/links, rmdir folders (post-order) -> restarts skip finished parts; progress every LOG_EVERY=100 batches
+  "files deleted N, folders removed M, at <first 4 path levels>". Tested in scratchpad (spaces, symlink target kept, protected/
+  invalid/missing skipped, interrupt + restart). Running 16509895 still uses v1 (Slurm copy). Recommended: user scancel +
+  resubmit now (avoids another re-walk if it times out), or queue afterany.
+- 29 Nov 11:13: user cancelled 16509895 (v1, 0 files in 51 min) and resubmitted -> 16509903 (all.q, node gen-slurm-sexec-p0156,
+  start 11:13:43, limit ends 11:13 2 Dec) running script v2 ("one pass deepest first"). First 8 s: 0 files, 1000 folders removed
+  (emptied folders now removed straight away). Log slow_delete_team_16509903.log; count file .slow_delete_team_count_16509903
+  ("files folders batches"). Check progress from log/count/df only.
+
+## 2026-11-30 — tc_risk basins vs IBTrACS basins
+- Q (user): which run the 100-draw "where storms move" comparison used -> ERA5 0.25 v4 binned (era5_tc_risk_run_v4_deg0p25), all 100 draws, 1980-2025, vs all-agency IBTrACS; EP stats also on m1 (1.0) and v4yr (same behaviour). No CMIP6 track check.
+- Q (user): are tc_risk basins and IBTrACS basins the same? NO. Script /mnt/share/scratch/users/mfiking/basin_compare/ibtracs_vs_tcrisk_basins.py (+ _output.txt, .csv).
+  IBTrACS storms 1980-2025 reaching 34 kt (4153), IBTrACS first-point basin vs tc_risk basin (config rect AND land/<b>.nc mask) of same point: same 84.5%.
+  EP 814/815, WP 1201/1206, NA 621/629, NI 224/235 (misses = first point over land, 90 of 93 no-mask storms on land.nc).
+  Differences: IBTrACS has no AU (SI/SP split at 135E): SI->AU 222, SP->AU 246; tc_risk SP = only 137 of 488 IBTrACS SP.
+  170-180E strip: 81 IBTrACS SP storms are on the SP mask but outside the SP rect (180-250E) -> in NO tc_risk basin (AU mask ends 170E) = genesis gap.
+  IBTrACS has SA (3 storms), tc_risk none. IBTrACS labels are per point: 350 storms (8.4%) change label along track (WP 213).
+- Implications: EP track stats like-for-like (EP agrees); basin maps use lon/lat boxes so labels don't matter; TE/ibtracs counts (americas_fix) use tc_risk-style lines not IBTrACS labels; IBTrACS CLIMADA run uses IBTrACS first-point labels (no AU) -> per-basin IBTrACS vs tc_risk CLIMADA only comparable for EP/NA/WP/NI or SI+AU+SP pooled; death basins_standard = config rects (third definition, rebuild pending with bedalton).
+- Next: delete job 16509903 (log/count file/df only, ends 2 Dec 11:13); bcreiner bin decision; bedalton basins_standard rebuild.
+- Resume prompt: "Continue IDD climate work on feature/mfiking/storms_v4: read .claude/memory.md tail; check delete job 16509903 via its log and df only."
+
+## 2026-11-30 — bedalton's basins_standard rebuild landed (PSH_20261130)
+- Q (user): is ..._PSH_20261105_sdi_isisland.csv now correct with basins_standard? The Nov 5 file is UNCHANGED (mtime 5 Nov), still the 100W/180 labels.
+  bedalton wrote new files today 09:28-09:30: ibtracs_stage4b_pafs_admin0_with_deaths_PSH_20261130{,_sdi,_sdi_isisland}.csv = the rebuild.
+- Check: /mnt/share/scratch/users/mfiking/basin_deaths_check/nov30_vs_nov5.py (+ _output.txt, nov30_basins_standard_check.csv).
+  Same 4197 rows, 47 cols. basins_standard changed in 215 rows: NA->EP 90 rows/80 storms/1,085 deaths; AU->SP 125/57/97.
+  vs 24 Nov expected list (224): 215 made, 9 not made, 0 unexpected. Remaining 18 rows vs tc_risk mask rule, all edge cases:
+  9 AU rows at genesis 169.9-170.0E (5 storms, 5 deaths; on the line the AU/SP masks share), 7 over-land rows keep labels, 2 at 180.1E (my lookup tie; EP both rules).
+  Also exposure changed in 9 rows (China x5, Vanuatu x3, Mozambique; <0.06%, likely recompute noise); total PSH unchanged.
+- bcreiner ingest (scripts/ingest/01_prepare_input_data.py:66) DEFAULT_SOURCE_CSV still PSH_20260603; takes --source-csv; refit needs --source-csv ..._PSH_20261130_sdi_isisland.csv (same column name, no code change).
+- Next: tell bcreiner the rebuild is in (refit unblocked on the basin side); bin decision still pending; delete job 16509903 (log/df only).
+
+## 2026-11-30 — storms-team meeting: interactive storm-track explorer (new artifact, PLANNING)
+- Meeting feedback: movement maps good; they show tc_risk moving storms inland more than IBTrACS.
+- Requested plots (one interactive artifact): (1) subset by basin and country; (2) year-window slider; (3) storm category by
+  lower/upper wind (kt); (4) choropleth of model/IBTrACS ratios per country (e.g. EP first-34kt-near-land 23% vs 4% ~5-6x;
+  user quoted "24% vs 6% = 6x"); (5) storms hitting each country: IBTrACS vs ERA5 vs GCMs. Mean/median-of-100-draws switch.
+- Sources: IBTrACS ALL v04r01 (1980-2025); ERA5 0.25 v4 binned + yearly (scratch era5_tc_risk_run_v4{,_yearly}_deg0p25,
+  1950-2025, 100 draws/basin-year); CMIP6 v3 tc_risk (team climada/input/cmip6: CMCC-ESM2, EC-Earth3, MPI-ESM1-2-HR,
+  MRI-ESM2-0; 8 runs; historical + ssp126/245/585; 100 draws e.g. _e98). v4 GCM blocked (bin decision).
+- v3 caveats: EP/NA old box (americas_fix would be NA x1.7-1.9, EP x0.77), AU/SP (AU x0.8-0.9, SP x1.3-1.6), 1970-74 at 0.59x;
+  per-storm behaviour unaffected (10-draw test) -> shares/per-storm maps fair, counts/hits biased. SP 170-180E gap in all tc_risk runs.
+- Open decisions (my recs): category = wind at the point; hit = centre over country land at >= lower bound; median on country
+  numbers only (maps = mean); GCM per run + weighted ensemble; country shapes IHME admin0 vs Natural Earth.
+- Status: summary given to user; nothing built yet.
+- 2026-11-30 (later): user approved all recommendations; build IBTrACS + ERA5 first (CMIP6 v3 next).
+  Folder /mnt/share/scratch/users/mfiking/track_explorer/: precompute.py (raster | ib | v4 | v4yr), precompute.sbatch (32 cpu, ~1 min/run),
+  pack.py (-> web/: manifest.json, countries.json, world.json, <label>_{grid,cgrid,stats}.bin.gz), page to come (web/index.html).
+  Definitions: storms reaching 34 kt, points >= 34 kt; bins TS/Cat1-5 (34,64,83,96,113,137 kt); maps 2 deg cells, yearly, all draws summed
+  (mean); hit = centre over IHME admin0 land (global_WGS84_admin0.parquet, loc_id; 0.05 deg raster, 32 small countries all_touched;
+  HK/Macao inside China; France incl. overseas); hit strength = strongest point over the country; share denominator = storms reaching the lower bound;
+  IBTrACS basin = tc_risk masks at first point (nearest within 2 deg, else 'none'). Counts: IB 4153 storms/2053 hits; v4 407,200 storms (100 draws).
+  Jobs: 16608935 done (no landbin), 16609572 rerun with landbin.
+- 2026-11-30 ~14:40: page written web/index.html (vanilla JS + canvas; loads manifest/countries/world json + gz binaries via DecompressionStream).
+  Bug fixed: draw_of() parsed _eN wrong -> all ERA5 storms in draw 0 (maps unaffected, per-draw stats wrong); rerun job 16610234.
+  pack.py: cgrid cropped to country zoom boxes (1.9M -> 1.19M rows, 5.3 MB gz), hits merged by (yr,draw,basin,country,maxbin) with n.
+  check_pack.py decodes web/ like the page and prints headline numbers (EP landfall expected ~37% v4 vs ~12% IB).
+  Node install via pip was denied (classifier) -> no JS syntax check possible; palette = dataviz reference slots 1-3 (documented all-pairs pass).
+- 2026-11-30 ~14:45: Storm Track Explorer PUBLISHED v1 (private): https://claude.ai/artifact/MseEbZvXBNUKtFAkE9p3kQ
+  Data files are gzip+base64 .b64.txt (host serves no .gz/binary). Draw fix verified (100 draws). check_pack_output.txt:
+  All basins time over land v4 6.3% vs IB 4.8%, landfall 57% vs 37%; EP landfall 37.6 vs 12.3 (matches 22 Nov 37.5/12.1);
+  Mexico share of all storms 10.2% vs 3.5% (2.9x), of EP storms 35.6% vs 11.2% (3.2x); NA landfall 71.5 vs 46.9; AU 65.8 vs 40.5.
+  NOT browser-tested (no browser/node here) -> ask user to open and report errors. Publish copy in session scratchpad track_explorer/.
+  Next: user feedback on page; then CMIP6 v3 (precompute label per model/variant/scenario; GCM years in 5-yr steps; caveat banner).
+- 2026-11-30: user asked to explain the yearly-floor issue and where "about 1 NA storm/yr" comes from. Script
+  /mnt/share/scratch/users/mfiking/cmip6_v4_bins/na_floor_explain.py (+_output.txt), americas_fix TE storm_count, NA:
+  over years the GCM files have: mean 1.36/yr (CMCC 0.60, MPI 0.58, EC-Earth3 1.11, MRI r1-r5 1.58-2.07), 0-storm years 31%
+  (CMCC 62%, MPI 56%); with v3's zero-filled 1965-69 years -> ~1.2/yr and 37% (the Slack numbers). IBTrACS target 12.0/yr.
+  2081-2100/hist raw vs floored: CMCC ssp126 2.17 -> 1.27, MRI r1 ssp585 0.27 -> 0.51; typical |change| (mean |log2|) 0.69 -> 0.36.
+- 2026-11-30: Slack blocker draft item 2 rewritten with the floor explanation (1.4/yr vs 12, 31% empty years, CMCC 2.2x->1.3x,
+  MRI r1 0.27x->0.51x, bin-floor fix). File slack_drafts/2026-11-30_cmip6_v4_blocker.txt; previous version _v1.txt. Not sent.
+- 2026-11-30: user asked where the fractional "1.4 NA storms/yr" comes from: average of whole-number yearly counts.
+  497 storms / 365 historical model-years (8 runs x 45, MPI 50) = 1.36; yearly counts 0-7: 113 years 0, 124 1, 52 2, 50 3, 26 4+.
+  CMCC 27 storms / 45 yrs = 0.60 (28 zero years; none after 2004 except 2002=3... see na_count_arithmetic_output.txt). Offered Slack wording "0 to 7 a year, 1.4 on average".
+- 2026-11-30: Slack draft item 2 first sentence now explains the 1.4 average (0-7 a year, 497 storms / 365 model-years, 31% none).
+- 2026-11-30 ~16:10: bcreiner replied: cull all to 1970; thought multipliers used only recent years (1980/1990/2000+); questions using 70s.
+  Checked: his notebook (re-run TODAY 15:58, combined_complete_data.csv rewritten, still old counts, NA factors 4.6-6.8 = v3) uses
+  historical (1965, 2014) in cell 1, cell 2 sums over all years -> v3 = 1965-2014. His git history unreadable (dubious ownership).
+  ref_window_factors.py (+_output.txt, .csv) in cmip6_v4_bins: raw counts, factor vs window: 1980-2014 NA x1.04 (0.94-1.22), SI x1.18
+  (IBTrACS SI 1970s 10.4 vs 12.1/yr), NI x1.12; 2000-2014 NA x1.29 (1.05-2.93), CMCC 4 NA storms -> factor 58 vs 20; IBTrACS NA 2000-14 15.5/yr.
+  Culling to 1970 hits CLIMADA BASELINE_BATCH_YEAR "1965-1969" (source_config.py:116, stage 2-4 exclusion). Script has --ref_years; no
+  first-year/cull option yet. Reply draft: slack_drafts/2026-11-30_bcreiner_reply_ref_years.txt (suggest start 1970, multipliers 1980-2014).
+- 2026-11-30: user: bcreiner makes the final call (start year, reference window, floor, breaks) after his own analysis. We wait;
+  reply draft not sent by us. When he decides: add first-year/cull option if needed, set --ref_years, update CLIMADA
+  BASELINE_BATCH_YEAR if 1965-69 dropped, then rerun bins -> CMIP6 v4 tc_risk. Meanwhile: explorer feedback + CMIP6 v3 layer; delete job 16509903.
+- 2026-11-30: reply draft on culling to 1970: slack_drafts/2026-11-30_bcreiner_reply_cull1970.txt. Checks (cmip6_v4_bins/):
+  cull_1970_factors.py: cull lowers NA/EP/WP factors ~10% raw (0.89-0.91; floored 0.90-0.95), NI/SI/AU/SP ~1.00 (pooled IBTrACS 1965-69
+  almost empty: NI 0, SP 0, SI 1.4, AU 1.6/yr). Death deliverables 2015-2100 only. CLIMADA 1965-69 = BASELINE_BATCH_YEAR, stage 1 only.
+  era5_ref_1970_check_output.txt: ERA5 v4 factors (ref 1965-2014, gcm_files IBTrACS) vs 1970-2014: NI x1.115, SI 1.061, AU 1.056, SP 1.059,
+  NA 0.971 -> ERA5 v4 NI/SH counts ~6-11% low (side finding, flagged in draft).
+- 2026-11-30 ~16:40: user asked if culling affects CLIMADA/deaths. death_adjust/cull_1970_death_effect.py (+_output.txt): factor-only
+  effect on Aug 20 deliverable: unadjusted -3.5..-4.9%, raked global -0.0..-0.8%; within-SR shifts +10-13% Myanmar, Sri Lanka, PNG,
+  Samoa, Tonga, Java (NI/AU/SP exposed). Culling reply bullet rewritten (backup _v1).
+- bcreiner (via user): "use years IBTrACS is complete; 1970 isn't complete?" cmip6_v4_bins/ibtracs_completeness_output.txt: ibtracs_count
+  1970s SI 4.5 vs ~12/yr 1980+, NI 3.3 vs 4-5.5, GL 76 vs ~89; 1960s NI/SP 0; ERA5 TE steady. (2020-25 ibtracs_count also short: GL 66.)
+  ref1980_vs_v3_output.txt: 1980-2014 factor / v3-style: NA .93 EP .94 WP .90 NI 1.12 SI 1.17 SP 1.05 AU .97. ERA5 f80/f65: NI 1.245
+  SI 1.192 NA .941. Draft: slack_drafts/2026-11-30_bcreiner_reply_ibtracs_complete.txt.
+- 2026-11-30: user asked why pre-1980 IBTrACS unreliable. cmip6_v4_bins/ibtracs_pre1980_check_output.txt (IBTrACS nc, first-point basin):
+  tracks exist but winds missing: NI 1950s-60s 14-15 tracks/yr, 0 with wind; SI 1960s 19.9 tracks, 3.0 with wind; 1970s SI 9.2/19.9,
+  NI 3.5/12.6, SP 11.9/15.5 with wind; 1980s ~all tracks have wind. NA has winds for all tracks from 1950 (aircraft recon/HURDAT).
+  -> counts needing >= 34 kt miss them. Explained: pre-satellite detection (ships/islands/aircraft), geostationary from mid/late 1970s
+  (Indian Ocean late 1990s), Dvorak intensity estimates adopted late 1970s-80s, agency archives start winds at different times.
+- 2026-11-30 ~17:10: bcreiner proposed: (a) only years with GCM data, (b) configurable multiplier year range (1985?). Both ALREADY in
+  00_create_cmip6_time_bins.py: --missing_years missing (per-run ref = window years with data), --ref_years. Ran (cmip6_v4_bins/amend_*):
+  ab_ref1985, ab_ref1980 (missing+ref, v3 floor/breaks), fixed_ref1985 (--fixed): all OK; 1965-69 period still written at first-bin rate
+  (CLIMADA baseline). ref1980_vs_1985_output.txt: IBTrACS GL 76 (1975-79) -> 89 (1980-84) -> 88-91; NI 1980-84 3.6 vs ~5; GCM NA storms
+  CMCC 19 (1980) vs 13 (1985), MPI 18 vs 14. Fixed+1985 NA factors CMCC 30, MPI 27.9. Reply draft slack_drafts/2026-11-30_bcreiner_reply_amendment.txt (lean 1980).
+  Note: repo .venv does NOT exist (CLAUDE.md says venv-only); using climada_env python.
+- 2026-11-30 ~17:40: bcreiner: multiply-first makes runs long / punishes zero years (CMCC 1985-2014: floor-first 7.8 vs 117); wants per-basin
+  changepoints. Checks (cmip6_v4_bins/): bcreiner_117_check_output.txt: his numbers = v3 OLD counts (CMCC 2 NA storms 1985-2014);
+  americas_fix: 13 storms -> 11.1 vs 30. run_size_output.txt: all-3-fixes ref1985 storm-years +3% vs v3, NA share 8% -> 17% (floor-first 15%),
+  max NA 36/yr (CMCC ssp126), v3 max 13. per_basin_breaks.py (+_output.txt): per-basin breaks 2.2-2.8/run vs 1.75 shared; union periods
+  748 vs 518, v3-reusable 119 vs 268 (new env periods ~629 vs 250). Suggested fixed 5-yr calendar periods. Reply draft:
+  slack_drafts/2026-11-30_bcreiner_reply_multiply_first.txt.
+- 2026-11-30: count-file check: bcreiner notebook cell 0 raw_count_file_path = '{model}_{variant}_{scenario}_basin_counts.csv' (9 Jan, old
+  boxes); v4 = '..._basin_counts_americas_fix.csv' (bedalton 20 Nov). Notebook writes combined_complete_data.csv into
+  tempestextremes/outputs/cmip6/ (v3 file). Reply draft: slack_drafts/2026-11-30_bcreiner_reply_count_files.txt (send before the multiply-first reply).
+- 2026-11-30 ~18:30: bcreiner proposal: per-basin breaks; breaks on the series that is seeded (FF->floored scaled, MF->raw x factor);
+  wary of giant multipliers; asked for seeds by basin/bin/GCM/scenario for FF vs MF, ref 1980/1985 (every 5 yrs to 2000).
+  Tests in /mnt/share/scratch/users/mfiking/cmip6_v4_bins/seed_tests/ (job 16654687, 32 cpu, ~few min): seed_tests.py -> seeds_bins.csv,
+  seeds_yearly.csv, breaks.csv, factors.csv; seed_summary.py -> seed_summary_output.txt; gl_effect.py -> gl_effect_output.txt.
+  Results: CMCC NA factor FF 10/11/12/14/14 vs MF 23/30/49/75/58 (ref 1980..2000); max NA seed FF 28-36 vs MF 37/48/78/119/93
+  (CMCC ssp126 late century); CMCC NA change 2081-2100 FF 1.31/1.11/1.33 vs MF 2.7/1.66/2.28; NA ssp585 change across runs FF 0.72
+  [0.46-2.15] vs MF 0.60 [0.25-2.51]; other basins FF~MF; total storm-years 0.99-1.05 x v3. Breaks on seeded series: NA 4.8-5.9 bins/run
+  vs 3.0-3.7 on raw (Poisson on scaled = overdispersed); seeds nearly identical; periods 807-845 vs 717-741 (v3 524), new env 726-782
+  vs 598-629. GL: v3 joint fit GL 30% of break LL gain, 16/32 runs change without GL (fixed raw: 21%, 5/32).
+- 2026-11-30 ~19:00: seed-test Slack summary drafted: slack_drafts/2026-11-30_bcreiner_seed_tests.txt + images
+  cmip6_v4_bins/seed_tests/table1_na_factors.png, table2_na_change.png, table3_breaks_compute.png (make_tables.py). Not sent.
+- 2026-11-30: table images re-rendered with focus outlines (t1 rows CMCC + largest seeds; t2 rows CMCC, MRI r1, median; t3 columns NA bins + new env fields); plain explanation given to user.
+- 2026-12-01: user asked to add a modifiable statistics table (EP-card-style stats, same knobs) + appendix of definitions to the explorer.
+  ERA5 exposure: stage4b_era5_v4(_yearly)_admin0/_consolidated/storm_exposure_all.parquet (storm_id = track index; tc_risk_draw 0 =
+  unsuffixed file, verified 41/43 Mexico). IBTrACS exposure: ibtracs_all_stage4b_pafs_admin0/ibtracs/all_agencies/historical/<yr>/<basin>/storm_paf/*.parquet (SID).
+  track_explorer/stats_precompute.py (dist | ib | v4 | v4yr; distance-to-land raster data/dist_km.npy) -> data/<label>_stormstats/_stormhits.parquet;
+  job 16725148. pack.py now packs <label>_storms.b64.txt. Page edits next.
+- 2026-12-01: ERA5 exposure join bug fixed: CLIMADA storm_id counts through 5-yr periods (07_combine_era5_yearly_to_5yr.py stacks yearly
+  files per draw/basin, periods from 1950 step 5) -> offset = storms in earlier years of the period. v4 exposing 0.174 -> 0.800 (= frame).
+  pack.py column names st_peak/dur/land/d0. check_stats.py reproduces EP cards (v4 near 22.9, lf 37.6, west 73, pole 59, 527 exposing/draw, 3.01M).
+  Page: statistics table (17 stats, chooser, sort by gap) + Appendix definitions; republishing artifact MseEbZvXBNUKtFAkE9p3kQ.
+- 2026-12-01 audit before sharing: no JS engine/browser available -> static review delegated to a background agent.
+  audit_years_output.txt: IBTrACS file created 2026-03-31, 2025 complete (103 storms). audit_logic.py (+_output.txt): page formulas on
+  packed files == independent raw recompute (WP Cat1-5 Philippines; IB 1990-2010, v4 2000 all draws): all OK, exposure within 0.001%.
+- 2026-12-01 audit review (agent): no syntax/runtime errors; fixed 7 findings: dot axis ticks past max; divColor(NaN) -> red (choro now
+  leaves NaN ratios unfilled); failed loads cached (part catch deletes) + update catch token guard; Brazil map rows cropped (pack.py zoom
+  box = union of ib and v4 clusters; all countries with hits now have rows); sticky bar static on phones + min heights 120; canvas CSS
+  border removed (frame drawn in canvas); click hint only for countries with a box. Label expyr renamed. Re-check of edits sent to reviewer.
+- 2026-12-01: audit complete; reviewer re-check syntax OK; appendix label + unshaded-country row added; published v3 of MseEbZvXBNUKtFAkE9p3kQ. Still not browser-tested (no engine here). Page notes show the scratch path with username.
+- 2026-12-01: Slack message for the explorer drafted: slack_drafts/2026-12-01_storm_track_explorer.txt (not sent; artifact must be shared via Share menu first).
+
+- 2026-12-01: Drafted concise bin-method recommendation for bcreiner: /mnt/share/scratch/users/mfiking/slack_drafts/2026-12-01_bin_method_recommendation.txt (missing years out, ref 1980–2014, multiply-first + bin floor, per-basin breaks on raw counts without GL). Per-basin breaks still need adding to 00_create_cmip6_time_bins.py if bcreiner agrees.
+
+## 1 Dec - recommended bin method added to 00_create_cmip6_time_bins.py (uncommitted)
+- New --breaks_by {shared,basin}: per-basin BayesPoisson (GL not fitted); periods cut at the union of all basins' breaks;
+  long files get basin_bin_idx/_start/_end; GL = scaled GL mean over the segment. --ref_years default None -> 1965-2014
+  (v3) or 1980-2014 with --fixed. --fixed = missing years missing + floor bin + breaks raw + breaks by basin + ref 1980.
+- Checks (scratch cmip6_v4_bins/): validate_v3_run3 ALL MATCH; regress_fixed_ref1985 identical to amend_fixed_ref1985
+  (shared path unchanged); recommended_v4/ = --fixed output: 748 periods (v3 524), bins/basin match seed test
+  multiply_first|breaks_raw|ref1980 exactly (checks/check_recommended_v4.py + _output.txt); periods tile, min count 1.
+  Seeded-breaks comparison (compare_seeded_breaks_ref1980): 846 periods. Slack draft fixed (748 vs 846; 1.01x storms).
+- Run plan facts: 119 periods reuse v3 env, 19 reuse 10-draw test env, 610 need L2-L3; 5,236 basin-periods x 100 =
+  523,600 draws (52,360 L4 tasks at 10/batch); storm-years 1.008x v3. Team disk 27T free (84%) 1 Dec.
+- CLIMADA: needs CMIP6_VARIANT 'v4' in climada/main/source_config.py (not added). Baseline 1965-1969 unchanged.
+- Resume prompt: "Bin method code done (uncommitted). Next: user/bcreiner sign-off, commit, write bins create-only to
+  storm_counts/cmip6_v4, link env fields, dry run, launch CMIP6 v4 tc_risk (agenda given 1 Dec)."
+- 1 Dec: user OK'd run folder name cmip6_v4. Runtime estimate (from 10-draw test sacct: run_basin mean 660 s/10 draws, p99 44 min,
+  998 concurrent at cap 1000; L2/L3 small): L4 = 7,000-9,600 task-hours (35-48k core-h, 5 cpu) -> ~7-10 h steady at cap 1000,
+  ~9-12 h wall incl. ramp/tail/env fields; cap 2000 halves it if slots exist. CLIMADA not estimated.
+- 1 Dec memory/disk estimate (10-draw sacct MaxRSS): run_basin req 35G (orchestrator hard_coded_level_4_memory), used mean 4.7
+  max 6.4 GB; process_variable req 80G (some 12G), used mean 3.6 max 24.5; run_global req 10G, max 8.2. At 1000 concurrent L4:
+  35 TB reserved vs ~4.7 TB used. Suggested (not done): L4 10G, L2 32G. Disk: tracks 52.3 KB (tc_risk) + 35 KB (CLIMADA input)
+  per storm-year per draw -> 1.10 + 0.73 TB (1.05M files); L2 inputs ~1.22 GB/yr x 1,824 new-period years = 2.2 TB
+  (deletable after L3); env 0.19 TB. Total ~4.3 TB of 27 TB free.
+- 1 Dec "more smaller tasks?": --draws_per_batch exists (default 10). Task memory is fixed (~4.7 GB, cgroup MaxRSS = whole task)
+  so fewer draws doesn't shrink memory; per-draw ~30-85 s, est ~1 min start-up per task (+9%/+36% compute at 5/2 draws).
+  run_basin uses 3.5 of 5 cores (fewer cores = slower, no gain). Memory is the binding limit: all.q 187 of 369 nodes are
+  64c/257GB -> 7 tasks at 35G vs 12 at 12G (whole all.q empty: ~3,870 vs ~4,800). Dask per-worker limit = 0.9*request/4
+  (12G -> 2.7 GB/worker). Recommended: keep 10 draws (or 5 if busy), L4 memory 35G -> 12G after a small test. Not edited.
+- 1 Dec user: cap ~50 TB memory at once. Cluster now: all.q 24,976 cores (15,484 idle), 179 TB mem (only 25 TB unallocated);
+  no Slurm GrpTRES limits, MaxSubmit 150k. jobmon per-template concurrency is a no-op (set_max_concurrently_running: pass);
+  live change: `jobmon workflow concurrency -w <wf> -m <n>`. L2 daily (ua/va) req 80G (resource_functions.get_level2_resources),
+  monthly 12G. Proposal: L4 12G/5 cores/10 draws; L2 daily 32G; start cap 1,500 (worst 42 TB during L2), raise to 4,000
+  (48 TB, 20k cores) after L2. ~3-4 h if slots exist; NFS env reads untested >1,000 -> ramp up. Not edited; awaiting OK.
+- 1 Dec runtime table (model: env step 1.25 h with only reused-period storm work [1,771 task-h], then rest at N slots, +0.75 h tail;
+  "today" = 25 TB unallocated, 15,484 idle cores): 35G cap 1000: 7.8-10.3 h (today ~714 slots: 10.6-14.2 h); 35G cap 1430: 6.0-7.8;
+  16G cap 3100: 3.7-4.5 (today 5.3-7.0); 12G cap 1500: 5.5-7.2; 12G cap 2500: 4.1-5.1; 12G cap 4000: 3.3-4.0 (today 4.5-5.8).
+- 1 Dec user chose 12G L4 + cap 4000; "make the changes, do not run yet". Done (uncommitted):
+  00_orchestrator.py --l4_memory (job + dask total; default 35G) and --l2_day_memory (daily regrid; default rule 80G);
+  climada/main/source_config.py CMIP6_VARIANT v4 (root tropical-storms/cmip6_v4/climada/input/cmip6, tag cmip6_v4, 100).
+  Launch kit /mnt/share/scratch/users/mfiking/cmip6_v4_run/: run_tc_risk_v4.sbatch (PHASES=A: L1-3 cap 1500, L2 day 32G;
+  PHASES=B: L4 cap 4000 at 12G; separate jobmon workflows; requires branch storms_v4 + clean src), link_env_v4.py
+  (v3 symlinks, 10-draw test hard links; not run - team delete 16509903 still running), test_l4_12g.sbatch (16 heaviest
+  L4 tasks at 12G, after Phase A; picker tested on synthetic list). Nothing submitted, nothing written to /mnt/team.
+  Note: CMIP6 L4 ignores --start_year/--end_year (only ERA5 filters run_periods).
+- Resume prompt: "CMIP6 v4 launch kit ready (cmip6_v4_run/). Launch day: write bins to storm_counts/cmip6_v4, link env
+  (after delete job ends), commit, PHASES=A, 12G test, PHASES=B + CLIMADA chain (CMIP6_VARIANT=v4)."
+
+## 1 Dec - CMIP6 v4 10-draw test LAUNCHED (user: commit + run a 10-draw test to compare v4 outputs)
+- Commit ee456a9 on feature/mfiking/storms_v4 (bins --breaks_by/--fixed, orchestrator --l4_memory/--l2_day_memory,
+  source_config CMIP6_VARIANT v4 + v4_10draw). Not pushed. memory.md not committed.
+- Test root /mnt/team/rapidresponse/pub/tropical-storms/cmip6_v4_10draw_test; bins = scratch cmip6_v4_bins/recommended_v4
+  (not published to storm_counts/cmip6_v4: bcreiner sign-off pending). link_env_v4.py --root <test>: 119 v3 symlinks +
+  19 hard links from cmip6_10draw_bins_test (276 links; log cmip6_v4_run/link_env_10draw_test.log); 610 periods computed.
+- Dry run OK: 10,254 tasks (748 L1, 3,660 L2, 610 L3, 5,236 L4); validation logs only under the test root.
+- Slurm 17119071 cmip6_v4_10draw_tcrisk (run_tc_risk_v4.sbatch ROOT/BINS/NDRAWS=10; Phase A cap 1500 L2 day 32G,
+  Phase B cap 4000 L4 12G; log cmip6_v4_run/tc_risk_17119071.log, phase logs tc_risk_orchestrator_17119071_phase{A,B}.log)
+  -> 17119072 climada_chain_v4_10draw (CLIMADA_SOURCE=cmip6 CMIP6_VARIANT=v4_10draw, afterok; log scratch
+  climada_chain_17119072.log; outputs climada/output/stage*_cmip6_v4_10draw*). Tasks run the WORKING TREE: no branch switch.
+- Expect: Phase A ~1-1.5 h, Phase B ~1-1.5 h. Check 12G: sacct MaxRSS / OUT_OF_MEMORY on run_basin jobs.
+- Full run later: link_env_v4.py <bins> (default root cmip6_v4) hard-links all 748 env periods (v3 + both tests).
+- Resume prompt: "CMIP6 v4 10-draw test: check 17119071 (phase logs in scratch cmip6_v4_run/) and chain 17119072; then
+  compare v4 10-draw vs v3 draws 0-9 and fixbins test (tracks, counts, CLIMADA exposure)."
+- 1 Dec 22:01 tc_risk 10-draw v4 test 17119071 DONE (1h34m): Phase A wf 663302 29 min (5,018 tasks, 0 failures; daily
+  regrid 32G peak 24.3 GB; all 748 periods have env); Phase B wf 663303 65 min (5,236 L4 at 12G, 0 failures, peak mean
+  3.9 max 6.2 GB, median 9.9 min, max 42.5 min). CLIMADA chain 17119072 (afterok) starting. track_check_v4.py running
+  (cmip6_v4_run/track_check_v4_output.txt; reuses cmip6_10draw_test/track_check_periods.csv for v3 + fixbins).
+- 1 Dec ~22:15 track_check_v4 (cmip6_v4_run/track_check_v4_output.txt, _periods.csv): all 5,236 v4 basin-periods = given
+  count, 0 missing. Per-storm intensity same (ALL lmi 38.6/38.5/38.5 kt, h64 0.080/0.079/0.079 v3/fixbins/v4).
+  Storms/yr 1970-2014 (draw-table weighted): v3 85.3, fixbins 85.1, v4 90.2 (1980 ref = complete IBTrACS ~89/yr);
+  NA 7.2/11.7/13.2, EP 21.8/16.2/16.9, SI 9.8/10.2/12.2, SP 3.1/5.0/5.2. Draw table weights CMCC .29 EC-Earth .29 MPI .26,
+  MRI r1-r5 .16 total -> NA ssp585 2081-2100/1970-2014 weighted 1.10/1.43/1.53 but median over runs 0.84/0.67/0.61
+  (v4 by run: CMCC 1.93, EC 2.43, MPI 0.73, MRI 0.26-0.68). ALL ssp585 weighted 1.08/1.05/1.08.
+- 1 Dec 22:35 CLIMADA chain 17119072 step 0 (stage 1) wf 663306: 10,472 batches (5 draws/batch), 35G/5 cores per task, no
+  concurrency cap (jobmon default); ~520 running at 22:35, all.q unallocated mem 6 TB. Output stage1_cmip6_v4_10draw.
+  Chain main log only shows ===== lines (grep buffering); progress in climada_chain_step<N>_*.log. Stage 1 at 35G x up to
+  10k tasks could exceed user's ~50 TB budget if the cluster frees up: offered `jobmon workflow concurrency -w 663306 -m 1400`.
+
+## 2 Dec ~09:45 - CLIMADA chain 17119072 FAILED at step 1 (user asked for full-session summary)
+- Stage 1 wf 663306 done 04:40 (51,800 draws). Stage 2 wf 663439: 5,180 RR tasks done; the 2 downstream count tasks
+  (prep/generate_storm_draw_admin{0,1}_count.py) FATAL x3 (exit 1 after ~2 min; stdout/stderr /dev/null).
+- Cause (checked read-only): count_storms_in_batch requires the DRAW-0 stage 1 zarr (unsuffixed) for every basin-period; 5 of
+  5,180 missing, e.g. MRI r1 ssp126 2071-2071 SP (SP_int 2): stage 1 writes no zarr for a draw where no storm has intensity.
+  v4 per-basin breaks give 131 one-year periods (lengths 1:131, 2:71, 3:156, 4:227, 5:163) -> empty draws now occur.
+- Proposed fix (NOT made): fall back to the first draw with a zarr (else 0) in both count scripts; log their output; then
+  CLIMADA_SOURCE=cmip6 CMIP6_VARIANT=v4_10draw FROM_STEP=1 sbatch run_climada_chain.sbatch (stage 2 skips done combos).
+- Also open for bcreiner: 131 one-year periods from per-basin breaks (option: merge short segments / fixed 5-yr periods).
+- 2 Dec ~10:05 FIXED (uncommitted): prep/generate_storm_draw_admin{0,1}_count.py count_storms_in_batch falls back to the first
+  _e<N> store (sorted by N), else 0. Tested read-only on v4_10draw: 5/5,180 missing rows -> 1-2 storms; full process_row OK
+  both levels. Stage 3 launcher uses only the combo keys from the count parquet. 4A/4B mains catch FileNotFoundError.
+- Resume: cd climada/main; CLIMADA_SOURCE=cmip6 CMIP6_VARIANT=v4_10draw FROM_STEP=1 sbatch -J climada_chain_v4_10draw
+  run_climada_chain.sbatch (step 1 = 0 RR + 2 count tasks; then S3 a0/a1 cap 300, 4A cap 300, 4B a0/a1 cap 2500). Awaiting user OK.
+- 2 Dec ~10:15 committed 5b3700e (count fallback) on storms_v4 (not pushed). Resumed CLIMADA chain 17215788
+  (CLIMADA_SOURCE=cmip6 CMIP6_VARIANT=v4_10draw FROM_STEP=1; log scratch climada_chain_17215788.log). Old chain 17119072 FAILED.
+- Resume prompt: "CMIP6 v4 10-draw CLIMADA chain 17215788 resumed at step 1 (count fix 5b3700e); check steps 2-6 (S3 a0/a1, 4A,
+  4B a0/a1), then compare v4_10draw exposure/PAF vs v3 draws 0-9."
+- 2 Dec ~10:30 team Slack draft: slack_drafts/2026-12-02_cmip6_v4_downstream.txt (v4 downstream effects). Sources:
+  cmip6_v4_run/downstream_counts.py (+_output.txt, .csv; v3 / americas_fix-only (v4_draft) / v4 storms/yr by basin & window,
+  draw-table weighted) and death_adjust/approx_death_adjustment_v4.py (+ v4/ summaries; variants americas_fix, v4; global
+  raked -3..+2%, unraked +3..+16%; ssp245 2041-60 USA +46 (unraked +71), Cuba/Haiti/DR ~+135, Japan -22 (unraked -8),
+  Australia -32 (-20), Indonesia -15, PNG -16, Vanuatu -18, Mexico -6, China -3, Philippines -5, Myanmar +15).
+  Chain 17215788: step 1 done 10:04 (counts), step 2 S3 admin0 running.
+
+## 2 Dec ~10:45 - tc_risk behaviour investigation (user: why genesis near coasts, more centre landfall, different direction;
+## then see if model parameters can be adjusted). CLIMADA v4_10draw chain 17215788 on step 2 (S3 a0) meanwhile.
+- Code facts (vendored tc_risk; data files in bcreiner's tropical_cyclone_risk repo, read-only):
+  * compute.run_tracks seeds UNIFORM (area-weighted lat 3-45) in the basin rectangle, kept where 0.25 deg genesis mask >= 0.01;
+    resample after a rejected point draws lat UNIFORM over the full rectangle (0-60) - quirk. Month uniform 1-12.
+  * lat_vort filter prob=((|lat|-2)/12)^power, power EP/NA/AU 6, SP 7, WP 3.5, SI 3, NI 2.5 -> seeds equatorward of 14 deg
+    strongly suppressed in EP/NA/AU/SP. Seed must have PI > 35 m/s; vent index S*chi/PI < 1; TC if v >= 15 m/s and
+    v(2 d) >= 6.5; kept if vmax >= 18 m/s. Genesis = where seeds survive (no disturbance climatology).
+  * BAM track: v = a850*V850 + a250*V250 (monthly mean of seed month + synthetic Fourier fluctuations, T 20 d, N 15)
+    + beta drift (u_beta -1.0, v_beta +2.5) * cos(lat); a250 = clip(0.17+0.0025*v_kt, .22, .41), a850 = clip(.83-.0025*v_kt,.59,.78).
+    Track ignores land; only intensity sees land (PI = 0 only where 0.125 deg land interp == 1; drag Cd up to ~6x over land).
+- Diagnostics folder /mnt/share/scratch/users/mfiking/tc_risk_diag/: extract.py tc|ib (storms_*.parquet, motion_*.parquet;
+  ERA5 v4 0.25 raw tracks draws 0-9 1980-2025 + IBTrACS; monthly-mean env winds from the run's env_wnd files) and
+  analyze.py (genesis/landfall decomposition/steering regression). Extraction running in background.
+- 2 Dec ~11:30 FINDINGS (tc_risk_diag/analyze_output.txt, analyze2_output.txt, analyze3_output.txt; ERA5 v4 0.25 draws 0-9 vs
+  IBTrACS 1980-2025):
+  * Genesis (34 kt pt within 100 km of land) tc vs ib: EP 23/4%, NA 27/15, WP 23/16, NI 32/13, SI 17/7, AU 32/23, SP 27/24.
+    Latitudes match (EP 14.7 vs 14.1) -> NOT the lat_vort filter. Cause = survival selection of uniform seeds: surviving seeds
+    within 100 km vs placement EP 3.0x (ib first pts 0.35x per area), SP 3.3 (2.3), AU 2.3 (1.4), SI 1.9 (1.1), NA 1.7 (1.2).
+    EP env 0-100 vs 400-800 km: PI 81 vs 71, shear 7.5 vs 10.1, ventilation 0.11 vs 0.32.
+  * Centre landfall tc vs ib: EP 37/12, NA 71/47, WP 68/54, NI 89/59, SI 42/18, AU 65/40, SP 13/15. Split: genesis location
+    0-4 pts, track 15-26 pts (EP >600 km genesis: 12 vs 3%).
+  * Tracks: speed +6-35%, distance at >=34 kt +5-35% (lifetimes similar); random motion sd 3.87 vs 2.82 m/s, autocorr 24h
+    .83/.62, 48h .60/.29 (Fourier T_days 20). EP coast (<300 km, Jun-Oct): NE-moving 25% vs 11%.
+  * Steering fit (u = a850 U850 + a250 U250 + bu cos; v ... + bv sgn cos), all basins tc .65/.32/-1.25/2.67 vs ib .40/.28/
+    -1.20/2.16; EP ib .44/.20/-2.52/1.68. tc formula too poleward ~1.2 m/s <15 deg, ~0.8 at 15-20, too little >30.
+  * Levers: config y_alpha/m_alpha/alpha_min/max, u_beta/v_beta, T_days (~12 for 48h ac ~.3); code: fluctuation amplitude
+    scale (~0.7), basin/lat beta, coastal PI reduction by core land fraction (code comment says intended), seed-resample quirk.
+
+## 2 Dec 2026 ~12:10 — tc_risk assumptions: explanations + worked examples (delivered)
+User asked: for each tc_risk assumption, a clear explanation and an example of why it occurs. Script: /mnt/share/scratch/users/mfiking/tc_risk_diag/examples.py -> examples_output.txt
+(1 seed placement emulation incl. re-draw quirk; 2 coastal PI transect 100.0W Acapulco Sep 2010; 3 noise autocorrelation theory + 72 h random drift; 4 steering worked examples EP 15N105W Sep, NI 15N88E Nov).
+Key results:
+- Re-draw quirk minor: coastal (<=100 km incl. on land) seed share EP 6.6% vs 5.2% without; mostly adds >30deg seeds. 1-2% of seeds placed on coastline (NI 6.5%).
+- CORRECTED EP survival: within 400 km 2.1-2.5x basin average, >800 km 0.5x (earlier 3.0x used a prior without the quirk / on-land seeds). NA 1.4x, AU 2.1x, SP 3.3x, SI 2.0x, WP 1.2x, NI 0.8x (NI bias = placement: 43% of seeds within 100 km vs 20% real first points).
+- Coastal transect: tc_risk over land only if 0.125 land value == 1; on the coastline PI 90.5 m/s (open ocean 86.8), 10 km inland 93.1, 20 km inland 0. 50 km disc land share 49% at coastline.
+- Noise: amplitude n^-1.5 -> 83% variance in the T_days wave. Theory ac48 T20 0.68 (tc 0.60, real 0.29). T12: ac48 0.33 but ac96 -0.45 (reversal); T14-16 ac48 0.46-0.55.
+- 72 h random drift from monthly-mean steering path: tc median 996 km vs real 587 (EP 841 vs 455). Theory rms: now 1323; weights scaled 0.68/0.97 -> 927; +T12 844; real 757 => lowering weights also shrinks noise; separate x0.7 noise code change probably unnecessary.
+- Steering examples: EP 15N105W Sep: tc 40 kt 3.9 m/s heading 324, real EP fit 4.0 m/s 301 (difference mostly drift: tc -1.0/+2.4 vs real -2.4/+1.6). 72 h straight-line: tc ends ~22.3N 110.6W (~100 km from Cabo San Lucas), real ~19.8N 113.5W.
+  NI 15N88E Nov: tc 4.5 m/s (1160 km in 72 h) vs real NI fit 2.6 m/s (670 km), same heading ~315-320.
+- BUG NOTE: concatenating motion_tc + motion_ib parquets keeps duplicate index values; reset_index before any join (analyze2 section A was affected; analyze3/examples.py fixed).
+CLIMADA chain 17215788: at step 2 (stage 3 admin 0) as of 11:45; watcher b6bi6dcpl running.
+Next: user decides on preview runs (steering weights+drift first, config only). Regenerate team Slack message when chain completes.
+Resume prompt: "Read .claude/memory.md. tc_risk assumptions explained (examples_output.txt). Check chain 17215788; when done regenerate slack_drafts/2026-12-02_cmip6_v4_downstream.txt with exposure/PAF vs v3 draws 0-9. Await user's go on tc_risk preview runs."
+
+## 2 Dec 2026 ~14:10 — tc_risk assumptions PAGE published (EP re-simulation of fixes)
+Artifact: https://claude.ai/artifact/6imgwVrZ76AXXEaUkxG3qQ (private; built from scratchpad copy of
+/mnt/share/scratch/users/mfiking/tc_risk_diag/sim/page/{tc_risk_assumptions.html,data.json,coast.json}).
+Re-sim: sim/sim_ep.py (tc_risk own code, ERA5 0.25 v4 EP config/inputs, 1991-2020, 300k candidate seeds, paired across
+variants: same seed + same Fourier phases). Arrays 17317872 (7 variants), 17318538 (coast50, all50), 17319075 (coastG, allG).
+post.py (HEAD=allG) -> page/data.json; sim_ens.py + ens_merge.py -> 30-draw ensemble for example seed (1991/0/422).
+RESULTS (EP; real IBTrACS: gen<=100km 3.8%, landfall 12.3%, landfall64 5.8%, speed 4.8):
+- as run (re-sim) 22.6% / 34.2% / 8.6% / 5.6 (validates vs full run 22.9/36.9)
+- coastal PI x(1-land share 100km) on every storm: 9.0 / 18.7 / 1.1 (kills hurricane landfall); 50 km: 12.9/22.4/1.6
+- coastal PI only while v<17.5 m/s (coastG): 9.0 / 21.2 / 6.6  <- good
+- weights 0.40/0.28 alone: 29.6 / 39.9 / 10.2, speed 4.45 -> WORSE in EP (poleward drift dominates)
+- weights+EP drift(-2.52,+1.68): 18.9 / 19.4 / 6.1 -> best single track fix
+- T_days 14: little effect (slightly more landfall)
+- allG (weights+drift+T14+coastG): 8.6 / 11.1 / 3.2, gen300 30.3 (real 24.4), speed 5.5, h_to_land 36 (real 66)
+- seed weighting 1-exp(-d/L), L=500 km calibrated: too blunt (gen300 17%, landfall 7.9%)
+CORRECTIONS: tc speeds 19-48% faster than IBTrACS (EP +19%), earlier 6-35% was a duplicate-index join bug in analyze.py.
+Next: user feedback on page; share with bcreiner; preview runs (all basins) with weights + per-basin drift + coastG.
+Chain 17215788 still to check; regenerate team Slack msg when it completes.
+
+## 2 Dec 2026 ~14:45 — page v2: verdicts per section + recommended package (same URL)
+Added a verdict badge to each section and a "Proposed fix / Verdict" box: 1 not recommended, 2 covered by fix 3, 3 recommended
+(coastal PI below 34 kt only), 4 recommended only with 6, 5 not recommended (EP), 6 recommended only with 4.
+New variant recG = weights 0.40/0.28 + EP drift + coastG, no T_days (array 17320444, outR/). HEAD=recG.
+recG EP: gen100 9.5% (real 3.8, as run 22.6), gen300 28.9 (24.4), landfall 10.7 (12.3, as run 34.2), landfall64 3.3 (5.8, 8.6),
+speed 5.3 (4.8), h_to_land 39 h (66). Example storm with package: landfall near 104.5W after 3.4 d (as run 1.4 d near 97.5W).
+End section "Which fixes to run together": package cards, package table (as run / fix 3 / fixes 4+6 / package / real),
+remaining gaps, per-basin fitted weights+drift table for the preview run, then the full table of every setting.
+Rebuild: HEAD=recG python post.py; python ens_merge.py ens_main.npz orig weights_T14; copy page/* to scratchpad; publish.
+
+## 2 Dec 2026 ~15:30 — tuning notebook for fixes 3/4/6 (EP)
+User asked: in notebooks/2026_12_01_tc_risk_fixes.ipynb, generate the proposed fixes + knobs and find the best combination of
+fixes 3, 4, 6 (genesis within 100 km down; landfall and hurricane landfall closer to real).
+Built: notebooks/tc_risk_fixes_lib.py (knobs: coast_r_km, coast_alpha, coast_v_ms, coast_ramp_ms, w850/w250, w_scale,
+u_beta, v_beta, v_beta_slope, T_days; submit/wait/load/summarize/score; Slurm tasks run the file as a script with
+tropical_cyclones python). Verified: reproduces earlier re-run storm sets exactly (orig and recG, 1995 chunk 0).
+Notebook generated by /mnt/share/scratch/users/mfiking/tc_risk_diag/tuning/build_notebook.py (19 cells), executed in
+background via nbconvert --inplace (log tuning/nbconvert.log). Stages: s1_tracks (37 settings, chunk 0, job 17348813),
+s2_coast (fix 3 grid on best track), s3_confirm (top 5 + slope/ramp on both chunks). Batches in tuning/<batch>/.
+Score = mean squared log ratio vs REAL (gen100 .038, landfall .123, landfall64 .058). submit() is idempotent per batch.
+After it finishes: fill the "Result" markdown cell with findings (edit build_notebook.py or the ipynb) and re-execute (cached).
+- 15:50 fixes during tuning: (1) score now includes speed (TARGET_WEIGHTS gen100/landfall/landfall64/speed); stage 1 picks
+  track on TRACK_WEIGHTS (landfall/landfall64/speed) — without speed, tc_risk weights + EP drift won but storms 40% too fast.
+  (2) metrics now on 3-hourly points (STEP_H=3) like IBTrACS; hourly inflated landfall (as run H 11.9% vs 8.6%). The
+  archive "37% landfall" in extract.py was hourly; re-sim 34.2% is 3-hourly. All batches deleted and rerun from scratch
+  (tracks now saved per task as *_tracks.npz). Notebook re-executing in background (nbconvert).
+- 15:45 TUNING DONE (notebook executed, Result cell filled). Best EP (all 300k seeds, 3-hourly): s3_top1 = fix 3 R 200 km,
+  alpha 1.5, below 12 m/s; fix 4 tc_risk weights x0.8; fix 6 u -1.8, v 2.1. G100 4.5% (real 3.8), G300 23.4 (24.4),
+  landfall 13.9 (12.3), hurricane landfall 3.7 (5.8), speed 5.42 (4.83), h_to_land 45 (66), score 0.063 (page pkg 0.29).
+  Hurricane-landfall gap persists in every setting with G100 < 7.4% -> intensity-model issue. Slope/ramp refinements worse.
+  Batches: tuning/s1_tracks (job 17382394), s2_coast (17389654), s3_confirm (17396128); tracks saved per task.
+  Explainer page still shows the older package — offer to update it.
+
+## 2 Dec 2026 ~15:50 — page v3 published (tuned settings), version 1796255425-d030
+Artifact slug 2e52ba6b-c377-4c8b-b3b1-f1f6eba1aa27 (claude-artifacts MCP now; publish_files with full doc — old tool wrapped
+the page; wrapper prefix copied into index_v3_published.html in sim/page/). head = t_pkg (tuned package from s3_top1).
+New batch tuning/s4_page_pieces (job 17410341): tuned pieces on all seeds: t_fix3 G 5.0/LF 20.8/H 4.9; t_w 27.4/36.7/11.1;
+t_drift 20.5/26.3/7.0; t_fix46 22.9/28.1/7.9 (speed 5.20); t_pkg 4.5/13.9/3.7 (speed 5.42). Seed weighting on t_pkg: L 160 km
+-> G 3.8, G300 20.6, H 3.2 (not needed). Main example under t_pkg lands 5.8 d after seeding at 73 kt near 100.8W (as run 5.2 d after seeding; 1.4 d was counted from 34 kt — not comparable).
+Coast example seed is not a storm under tuned fix 3 (caption says so). Data script: sim/page_update_tuned.py.
+
+## 2 Dec 2026 ~16:10 — hurricane-landfall gap: diagnosis + option 2 test (outside notebook)
+Diagnosis (tuning/diag_landfall_intensity_output.txt): P(hurricane | landfall) real 47%, tc as run 22%, tuned 24%; storms
+don't weaken before landfall; lifetime peak p75/p90 tc 85/106 vs real 100/125 kt (weak strong tail); landfalling tc storms'
+peak-before-landfall median 64 vs real 90 kt. Even late landfalls (>48 h) only 23-27% hurricanes (real 52-58%).
+User chose option 2 (intensity config knobs), NOT in the notebook yet. Lib extended (backup tuning/tc_risk_fixes_lib_before_option2.py):
+knobs h_bl, PI_reduc, log_chi_fac, chi_fac; no prefilter when PI/chi knobs present; summarize adds peak_p75/p90/ge64, hurr_share;
+L.INTENSITY_WEIGHTS. Script tuning/option2_intensity.py: o2_screen (17 settings, chunk 0) -> o2_confirm (top 3 + base, all
+seeds). Output tuning/option2_intensity_output.txt. Baseline reproduces s3_top1 exactly.
+- 16:30 OPTION 2 RESULTS (all seeds, on top of tuned package): base H 3.7%, hurr_share 26%, peak med/p75/p90 64/85/105.
+  h_bl 1100 + PI_reduc 0.85: G100 4.9, G300 26.5, LF 15.0, H 5.3, share 35.5%, peaks 71/98/120, >=64 58.5% (real 54.4) <- balanced.
+  h_bl 800 + PI_reduc 0.85: 4.9/26.1/13.3/H 5.2, peaks 76/104/125, >=64 63%.
+  h_bl 800 + PI_reduc 0.9 (best score): 4.5/26.6/13.9/H 5.8, peaks 81/111/133, >=64 67% -> typical storms too strong.
+  Chi knobs weaker. More seeds survive with these knobs (1.6-2.6x storms per seed). PI_reduc is global (per-basin = code change);
+  h_bl already per basin. Not in notebook/page yet (user asked to test first).
+
+## 2 Dec 2026 ~17:00 — page v4 published (version 1796259544-c6f4): section 7 + full package
+Full package = tuned 3/4/6 + atm_bl_depth 1100 m (EP) + PI_reduc 0.85 (o2_confirm o2_h1100_p0.85). Data script
+sim/page_update_full.py (peaks quantiles, lfband, landfalls, genesis.full, main.tracks.full, table.full/o2 options, ref.ib peaks);
+HTML patch sim/patch_page_full.py (section 7 with peak-distribution charts + options table; closing section recommends 3,4,6,7;
+pkgtab 6 columns; new "full package in pictures": genesis map, landfall map (hurricane filled/TS ring), example storm, landfall
+latitude dot rows; KPI tiles 4 rows incl. Full package, 4th tile = strongest-tenth peak). Fixed F.pct (1 decimal below 10%).
+Full package (all seeds): G100 4.9, G300 26.5, LF 15.0, H 5.3, hurr share 35.5% (real 47.5), peaks 71/98/120 (real 65/100/125).
+
+## 2 Dec 2026 ~17:25 — SESSION_LOG.md created (repo root, untracked)
+Human-readable running record (status, bin method, runs, 10-draw results, bugs table, investigation, tuning, proposed changes,
+deliverables, open items, running log). Keep appending to its Running log. Found: team delete job 16509903 TIMEOUT 11:13 2 Dec
+(3-day limit) -> some stage*_v2 folders may remain; user to check with df and resubmit. Chain 17215788 still on step 2 (7 h).
+
+## 3 Dec ~09:30 — page v6 (1796318828-aa56), renamed "tc_risk Parameter Changes"
+v5: fixes-first rebuild (sim/rebuild_page_fixes_first.py): changes 1-4 (= old fixes 3,4,6,7) first, results, next steps, rejected
+at end; hero = all four changes. v6/v7: labels now "Hurricane landfalls per 100 storms" / "Hurricanes per 100 landfalls" (F.p100 formatter; v7 = 1796319033-e08f).
+Page is now shared with the ORG: every republish needs shared_live "org". Slack draft slack_drafts/2026-12-02_tc_risk_parameter_changes.txt
+updated (v1 kept). Walkthroughs from 2 Dec follow the OLD section order.
+
+## 3 Dec ~12:15 — paper comparison Step 4 (reconcile steering fits) RUNNING
+Agenda tc_risk_diag/paper_comparison_agenda.md; running findings tc_risk_diag/paper_comparison_findings.md (Steps 1-3 done;
+user wants proposal restated then findings after each step, and a summary of everything at the end).
+Paper LaTeX: alpha fitted by maximizing r^2 (correlation, scale-free) with v_beta=0 and weights summing to 1 by construction
+-> the fit sets the 850/250 mix, not the overall speed. Earlier like-for-like fit vs monthly means (analyze_output.txt): real
+0.404+0.276=0.68, tc_risk storms 0.650+0.315=0.97.
+ERA5 daily (00/12 UTC) u/v 850+250 hPa 1 deg exist: /mnt/team/rapidresponse/pub/tropical-storms/data/raw/era5/model/variant/historical/{u,v}/degree_1.0/daily/era5_{u,v}_daily_YYYY.nc (1950-2025).
+tc_risk track files save the actual synthetic steering winds (u850_trks etc.).
+Script tc_risk_diag/step4/step4_steering.py (Slurm 17889586): decomposes motion-on-monthly slope = A (actual disk-averaged
+flow around storm vs monthly mean) x B (motion vs actual flow, IV with monthly as instrument); repeats the paper's alpha-by-
+intensity fit; free fits; same for tc_risk storms (smoke test 2011: A 0.99, B 0.97, drift -1.10/2.47 = method validated).
+Output step4/step4_output.txt, step4_ib_points.parquet, step4_tc_points.parquet.
+Resume prompt: "Continue paper comparison Step 4: read tc_risk_diag/step4/step4_output.txt, add Step 4 findings to
+paper_comparison_findings.md + SESSION_LOG, present proposal then findings; next Step 5/6 on user go-ahead."
+- 12:40 STEP 4 DONE. Findings in paper_comparison_findings.md (Step 4), paper_comparison.md row + item 5 updated, SESSION_LOG.
+  Key: paper alpha reproduces vs disk-averaged ERA5 flow; B (motion vs actual flow, IV) = 1.0; A (actual vs monthly) 0.78-0.85
+  (EP 0.70-0.86); tc_risk random wind rms 5.8 vs real 3.9-4.5 m/s (offset removed); real motion/monthly 0.73 (EP 0.63) vs
+  tc 0.99 (EP 0.91). Offered: test "random wind x ~0.7, paper weights" as alternative to change 2 (new lib knob), or Step 5/6.
+  step4_steering.py now has `post` mode (re-analyse saved parquets); run1 output kept as step4_output_run1.txt.
+- ~13:05 STEP 4b (user: "lets test step 4b"): new lib knobs rw_scale (multiplies the Fourier random wind; affects steering
+  AND shear/vent test) and rw_steer_only (steering sees mean + rw x random; shear full). Lib backup
+  tuning/tc_risk_fixes_lib_before_rw.py. Checks: split exact (1e-16); rw=1+1e-12 steer-only differs only at solver tolerance.
+  Batch tuning/s6_random_wind (job 17921179, 300 tasks, all seeds 1991-2020 chunks 0-1, no prefilter due to PI_reduc/rw):
+  rw_as_run, rw_w08, rw_rw07, rw_rw07s, rw_rw05s, rw_pkg (full package), rw_pkg_rw07 / _rw07s / _rw06s / _rw05s (package
+  with w_scale 1.0 + random wind scaled). Next: load + summarize + score (L.load, L.summarize, L.score with
+  INTENSITY_WEIGHTS), storms per seed from counts, write Step 4b in paper_comparison_findings.md, SESSION_LOG, present.
+- ~13:50 STEP 4b DONE: results tuning/step4b_random_wind_output.txt (+ _summary.csv); shear check step4/step4b_shear_check.txt.
+  pkg (w0.8) score6 0.019; pkg_rw07 (steer+shear, paper weights) 0.042 (G100 5.7, LF 16.0, H 5.8/100, speed 5.36, peaks 74/122);
+  pkg_rw07s 0.037; rw06s 0.054; rw05s 0.074; as run 0.738. Pieces: speed as run 5.63, w08 4.79, rw07 4.78, rw07s 4.83.
+  Offered next (Step 4c): pkg_rw07 with change 4 reverted/reduced (h_bl 1400/1100 x PI_reduc 0.8/0.85), maybe coast alpha;
+  goal: package changing no fitted paper value. Not launched (awaiting user).
+- ~14:00 STEP 4c launched: batch tuning/s7_change4 (c4_rw07/rw06 x none/pi085/h1100; base coast 200/1.5/12 + drift -1.8/2.1, w 1.0). Compare with s6 rw_pkg, rw_pkg_rw07. Summary script to write: tuning/step4c_change4.py.
+- 13:47 STEP 4c DONE: best alt = paper weights + rw0.7 + h1100 only (score 0.033; G100 5.2, LF 14.6, H 4.7, speed 5.41, p90 114) vs current pkg 0.019; no change 4 -> p90 107. Findings in findings file. User then asked for a summary of all steps.
+- 13:50 Summary written: tc_risk_diag/paper_comparison_summary.md. Next on go-ahead: Step 5 / Step 6 / pick package A vs B (or re-tune B).
+- ~14:05 STEP 5 (EP) DONE: step5/step5_ep_checks.py + step5_output.txt; findings + summary updated. Next options: Step 6 (time split, saved outputs), Step 7 write-up, Central America check, other basins need preview run.
+- ~14:25 STEP 6 DONE: step6/step6_time_split.py (+ output, coast_flip). Findings + summary updated. Remaining: Step 7 write-up/author questions; Step 5 other basins (preview run); choose A vs B.
+- ~14:45 STEP 7 DONE: Claude Doc write-up for bcreiner https://claude.ai/artifact/XK4vKfk5oUhZk8cdbTiCZJ (doc id f577f689-ceb1-4a32-a20e-8d79b56ba0a5, body node 03973ecc-e064). Recommends package B. Author questions drafted in the doc, not sent. Remaining: user decision A/B, preview run all basins, Step 5 other basins.
+
+## 2026-12-03 ~14:20: talk script
+- Talk script doc for presenting: https://claude.ai/artifact/W7i65oniQBJb8LpZweaaLV (doc id ebc8ce0e-e723-425b-9b46-469842a7d6c6, body node dde5065e-b110). Sections: how to use, opening, Part 1 tuning findings, Part 2 paper check Steps 1-6, Part 3 package B, close (decisions), backup Q&A.
+- Numbers: Part 1 from SESSION_LOG section 6 + paper_comparison_summary (A = s6 rw_pkg); Part 3 A vs B from summary + Step 6 halves.
+- Next: user presents / decides A or B, author questions, preview run. Resume prompt: "Continue the tc_risk paper-comparison work; talk script and write-up are done; awaiting A/B decision and preview-run go-ahead."
+- ~14:36: user asked for a shorter 3-section talk script in chat (not the doc). Doc W7i65oniQBJb8LpZweaaLV left as is. Paper fits only the steering weights; drift, boundary layer, PI_reduc are fixed constants (paper_comparison.md line 40).
+- ~14:45 Step 8: fresh seeds chunks 2-3 (sim job 17998234 -> tuning batch s8_fresh_seeds job 17998930, variants f_as_run/f_A_tuned/f_B_paper). When done: python tuning/step8_fresh_seeds.py (climada_env) -> step8_fresh_seeds_output.txt. Then report B vs A vs as run on fresh seeds + bootstrap interval; append Step 8 to paper_comparison_findings.md.
+- ~14:50 Step 8 DONE: fresh seeds as run 0.728, A 0.025, B 0.040; B-A +0.015 [-0.004,+0.030], 87% draws B worse; landfall tie, gap = p90 peaks (111 vs 119) + speed. Findings + summary updated. Next: user decision A vs B (B is the recommendation; optional short re-tune of B targeting strong-storm peaks), then all-basin preview.
+- ~15:06 Step 9 submitted: s9_b_bl_depth job 18041109 (b_h1000, b_h900 = B with h_bl 1000/900; chunks 0-3). When done: python tuning/step9_b_bl_depth.py -> step9_b_bl_depth_output.txt; pick depth on chunks 0-1, report fresh (2-3) vs A and B_1100. Description agreed so far: B = paper's fitted values + 4 settings the paper did not fit.
+- ~15:10 Step 9 DONE: B_1000 fresh 0.018 (A 0.025, B_1100 0.040, B_900 0.012); tuning seeds B_1000 0.028 best. Recommend B with EP boundary layer 1,000 m. Slack text + talk script still say 1,100 m -> update if adopted.
+- ~15:21 All-basin agenda: tc_risk_diag/all_basins_agenda.md. Basins AU EP NA NI SI SP WP. Re-sim hard-wired to EP (sim_ep.py setup lines ~106-192; lib setup ~195-321, REAL, YEARS). storms_tc/ib.parquet have per-basin as-run (draws 0-9) and IBTrACS storms. Next: Step 1 per-basin baseline (no runs) when user says go.
+- ~15:26 CLIMADA chain 17215788 STOPPED (scancel driver + 147 CLIMADA_stage3 arrays; jobmon wf 663486 left as is). Downstream draft 2026-12-02_cmip6_v4_downstream.txt on hold. Plan: re-run CLIMADA after the per-basin tc_risk package (all_basins_agenda.md step 8).
+- ~15:30 v4_10draw CLIMADA cleanup script ready (scratch/slow_delete_team_v4_10draw.sbatch), dry-run verified; user submits. Not included: tropical-storms/cmip6_v4_10draw_test (tc_risk 10-draw test inputs). Old v2 delete 16509903 still TIMEOUT, leftovers unchecked.
+- ~15:44 allbasins/ pipeline + driver written; lib/sim_ep generalized to any basin (EP default unchanged). Test job 18075974 running. Next: if test passes, sbatch allbasins/run_allbasins.sbatch; results allbasins/allbasins_output.txt, picks.json. Grids: tracks rw {0.6..1.0} x u {-0.5..-2.0} x v {1.5,2.0,2.5} on chunk 0; coast 6 options; bl tc_risk depth -0/-200/-400/-600; check on chunks 2-3.
+- ~15:55 Driver 18085718 launched (allbasins/run_allbasins.sbatch, all steps). geo.py cache bug (key = class name) found; latent in production (one basin per task); guard added in lib setup; diag rerun 18085693 should show EP-after-NA = generator. Tell bcreiner about geo.py cache key. Monitor: tail allbasins/logs/driver_18085718.log; results allbasins/allbasins_output.txt.
+- ~16:42 asis done: package helps NA/AU/NI/SI, little in WP (gap = intensity, p90 118 vs 140), hurts SP (too few/weak storms; low yield 1.7/1000 seeds). Tracks stage running. Watch SP in coast/bl.
+- ~17:33 driver done. Proposed next: set rw per basin from Step 4 measurement (compute AU/NI/SI/SP from step4 parquets, no runs), re-tune drift on a wider grid + coast + bl + check with new batch names (v2). NI/SP unresolved -> user decision.
+- 4 Dec ~07:37 v2 driver 18358624 running (tracks 105 variants/basin). Results -> allbasins/allbasins_output_v2.txt, check_summary_v2.csv (compares tuned v2 vs tuned_v1, asis, as_run on held-back seeds).
+- 4 Dec ~08:14 v2 results in allbasins_output_v2.txt. Issue: drift now absorbs the landfall correction (beyond measured). Proposed v3: drift limited to measured (needed) value +/- ~0.5 m/s, rw within measured range; user decision pending.
+- 4 Dec ~08:53 v3 driver 18371890 running (27 variants/basin tracks). When done: allbasins_output_v3.txt, check_summary_v3.csv (read with keep_default_na=False for 'NA'). Then summarize the package (2 measured settings: rw, drift; 2 tuned: land effect, BL).
+- ~09:18 v3 DONE: allbasins_output_v3.txt, check_summary_v3.csv, picks_v3.json. Recommend v3 as the package (2 measured settings within uncertainty + 2 tuned); flag NI (landfall 86% vs 59%) and SP (no gain) for separate work; drift picks all at window edge => remaining landfall bias not a drift problem.
+- ~09:37 DECISION: v3 adopted as the package (tc_risk_diag/package_v3.json/.md). Next: agenda step 7 (vendored tc_risk code: land effect in coupled_fast, per-basin drift in bam_track, per-basin rw scale, per-basin h_bl config), step 8 preview run, step 9 write-up (update paper write-up doc + Slack text: per-basin values, two measured + two tuned).
+- ~09:55 step 7 code written (uncommitted, on feature/mfiking/storms_v4): vendored files coupled_fast.py, bam_track.py, compute.py (CRLF!), geo.py, config_utils.py, param_packages/v3.json, tc_risk_functions.py. Test 18410042 running (allbasins/test_vendored_package.py). Note for step 8: preview output paths must not overwrite production outputs.
+- ~10:08 step 7 tests PASS (exact). Next: commit when user asks; step 8 preview (10-draw ERA5 all basins with TC_RISK_PACKAGE=v3, separate output paths, score vs IBTrACS, then CLIMADA).
+- ~10:19 preview driver 18422146 running; results preview/preview_score.txt/.csv. Check first config.json has param_package v3. Commits 38b4326, f23ab1c (not pushed).
+- ~10:43 PREVIEW DONE: see SESSION_LOG. Pending user decisions: SP at tc_risk defaults (drop SP from package v3)? next = write-up/Slack update + bcreiner sign-off (agenda step 9); CMIP6 100-draw run with the package later.
+
+## 7 Dec ~09:15 - GCM check of package v3 (user: "lets check the package on one GCM historical period")
+- MRI-ESM2-0 r1i1p1f1 historical 2010-2014; env linked from cmip6_v4_10draw_test; bins scratch cmip6_v4_bins/recommended_v4.
+- Array 19278377 (70 tasks: asrun/package x 7 basins x draws 0-49, worker 05_run_basin_tc_risk.py direct mode, env
+  IDD_CLIMATE_OUTPUT_ROOT/IDD_CMIP6_TIME_BINS/IDD_NUM_DRAWS=50, TC_RISK_PACKAGE=v3 for package arm). Root scratch
+  gcm_check_v3_MRI-ESM2-0/{asrun,package}. Score 19278378 afterok -> tc_risk_diag/gcm_check/gcm_check_score.txt/.csv
+  + gcm_check_random_wind.csv. Scorer test 19278450 (scorer_test_root links team run as both arms).
+- Also answered earlier: CMIP6 v4 bin changes do not affect package v3 (per-year monthly env stats; per-storm shares).
+- Resume prompt: "GCM check of package v3: read tc_risk_diag/gcm_check/gcm_check_score.txt (array 19278377, score
+  19278378); report GCM as run vs package vs IBTrACS per basin, compare with the ERA5 preview, and the random-wind ratio."
+- 7 Dec ~09:30 GCM check DONE (70/70; findings tc_risk_diag/gcm_check/gcm_check_findings.md). Score6 as run -> package:
+  EP 0.36->0.11, NA 0.10->0.05, WP 0.05->0.02, AU 0.10->0.05, SI 0.57->0.10, NI 0.16->0.05, SP 0.35->0.39. Package undershoots
+  NA/EP landfalls on MRI (NA 34% vs real 44%, hurr lf/100 11 vs 18; EP 2.7 vs 5.8). MRI random wind 2-16% < ERA5.
+  Offered: same check on the other 3 models' last historical bin (CMCC/EC-Earth3 2010-2014, MPI 2011-2014), ~15 min.
+- Resume prompt: "GCM check of package v3 done on MRI (gcm_check_findings.md); user deciding whether to run the other 3
+  models' last historical bin with the same scripts (parametrize model/variant/period in setup/run/score)."
+
+## 7 Dec ~10:10 - Four-model GCM check (user: "run both checks on all four models")
+- Arms asrun / package (v3) / rwmatch (v3 rw scale x ERA5/model day-to-day steering wind 1980-2014). Scripts in
+  tc_risk_diag/gcm_check: setup_gcm_check_all.py, measure_rw.py(.sbatch), run_gcm_check_all.sbatch (TASKS=tasks_A/B.csv),
+  score_gcm_check_all.py(.sbatch). Roots scratch gcm_check_v3_<model>/<arm>. Jobs in gcm_check/jobs_all.txt:
+  A 19332468, measure 19332700, B 19332701, score 19332771 -> gcm_check_all.txt/.csv.
+- Answered: GCM runs use the same v3 values as ERA5; recommended NOT re-tuning per GCM (GCM climate biases would be
+  absorbed into tc_risk settings and carried into SSPs); test matched random wind + other models instead.
+- Resume prompt: "Four-model GCM check: read tc_risk_diag/gcm_check/gcm_check_all.txt (score 19332771); report per model
+  as run vs package vs matched random wind, whether the NA/EP landfall shortfall is MRI-specific, and whether matching
+  the random wind helps."
+- 7 Dec ~10:20 Four-model check DONE (gcm_check_all_findings.md). Mean score6 as run/package/rwmatch: EP .51/.059/.082,
+  NA .10/.079/.079, WP .027/.018/.017, AU .091/.049/.049, SI .49/.094/.102, NI .21/.039/.039, SP .55/.36/.52. Package better
+  in 23/28 model-basins. NA landfall pkg 34/34/30/69% (real 44, mean 42) = model spread. EP hurricane landfalls low in all
+  4 (2.7-4.4 vs 5.8). rwmatch not recommended. Recommendation: keep v3 as is for GCMs.
+- Resume prompt: "Four-model GCM check done; recommendation keep v3 as is. Open: SP at defaults (user decision), EP
+  landfall-intensity gap on GCMs, bcreiner sign-off, 100-draw CMIP6 v4 run with v4 bins + package."
+- 7 Dec ~13:04 v2 cleanup NOT done: 16509903 TIMEOUT 2 Dec, not resubmitted, still inside stage1_v2 (5.52M files/35.74M folders this job); all 12 v2 targets + 6 v4_10draw targets present; df 24T free (86%). Gave paste-ready resubmits (same 12 TARGETS; v4_10draw script). User submits.
+- 7 Dec ~13:05 deletes running: v2 19480211 (start 13:04:57, ends 13:04 10 Dec), v4_10draw 19480213 (start 13:05:03). Logs/count files in scratch; check via log/count/df only.
+- 7 Dec ~13:10 launch prep: run_tc_risk_v4.sbatch PACKAGE=${PACKAGE:-v3} -> Phase B --tc_risk_package (none = published; bad name exits early; backup .bak_20261207; tested). v3.json checked (BL EP 1000/WP 1200 + defaults). Committing notes + notebooks/tc_risk_fixes_lib.py. Next: bins -> storm_counts/cmip6_v4 (absent), link_env_v4.py, PHASES=A, test_l4_12g, PHASES=B, CLIMADA v4.
+  Resume prompt: "Continue IDD climate work on feature/mfiking/storms_v4: read .claude/memory.md tail; v4 launch steps in cmip6_v4_run/run_tc_risk_v4.sbatch header; deletes 19480211/19480213 (log/df only)."
