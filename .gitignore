@@ -163,3 +163,8 @@ core.*
 
 # Claude Code session files (local notes, summaries)
 .claude/
+
+# Private working notes and research (kept off main)
+SESSION_LOG.md
+reports/
+research_notes/
