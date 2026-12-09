@@ -160,3 +160,6 @@ core.*
 
 # NFS temp files
 .nfs*
+
+# Claude Code session files (local notes, summaries)
+.claude/
