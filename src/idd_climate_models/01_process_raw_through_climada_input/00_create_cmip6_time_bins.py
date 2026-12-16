@@ -47,6 +47,10 @@ with bcreiner (2026-11-30, /mnt/share/scratch/users/mfiking/cmip6_v4_bins/seed_t
                            basin_bin_start, basin_bin_end); GL's count is the scaled GL mean over the period
   --ref_years 1980 2014    multiplier window: IBTrACS is complete from 1980, and later starts leave the sparse models
                            too few NA storms for a stable multiplier
+  --hist_start 1985        historical series starts here instead of 1965 (storms meeting, 2026-12-15): count-file years
+                           before it are dropped, so the files that start in 1970 have no missing years left to treat.
+                           The multiplier window then defaults to hist_start-2014; an explicit --ref_years must not
+                           start earlier. No 1965-1969 baseline period is written.
   --fixed                  the recommended v4 method (2026-12-01): all four fixes above and --ref_years 1980 2014 (an
                            explicit --ref_years wins). The 10-draw tc_risk test of 2026-11-29 used the first three fixes
                            with shared breaks and 1965-2014: --missing_years missing --floor bin --breaks_on raw
@@ -122,10 +126,11 @@ def year_table(df, value, years):
     return t.fillna(0).astype(int)
 
 
-def scale(files, ref_years, clip, gl_clip, missing_as_missing=False, floor_years=True):
+def scale(files, ref_years, clip, gl_clip, missing_as_missing=False, floor_years=True, hist_start=HIST_YEARS[0]):
     """Scaled yearly series in the v3 combined_complete_data layout, plus the factor table.
     missing_as_missing: years with no rows in a count file are left out (v3: 0, then floored).
-    floor_years: floor each basin-year before scaling (v3); off = scale the raw counts."""
+    floor_years: floor each basin-year before scaling (v3); off = scale the raw counts.
+    hist_start: first historical year; earlier count-file years are dropped (default 1965, as in v3)."""
     raw, ib_parts = {}, []
     for (m, v, s), f in files.items():
         t = rd(f)
@@ -134,6 +139,8 @@ def scale(files, ref_years, clip, gl_clip, missing_as_missing=False, floor_years
         y0, y1 = HIST_YEARS if s == "historical" else SSP_YEARS
         if t.year.min() < y0 or t.year.max() > y1:
             raise SystemExit(f"{f}: years {t.year.min()}-{t.year.max()} fall outside {y0}-{y1}")
+        if s == "historical" and hist_start > y0:
+            t, y0 = t[t.year >= hist_start], hist_start
         yt = year_table(t, "storm_count", list(range(y0, y1 + 1)))
         if missing_as_missing:
             gaps = sorted(set(yt.index) - set(t.year))
@@ -144,7 +151,7 @@ def scale(files, ref_years, clip, gl_clip, missing_as_missing=False, floor_years
         raw[(m, v, s)] = yt
         if s == "historical":
             ib_parts.append(t[["year", "basin", "ibtracs_count"]])
-    hist_years = list(range(HIST_YEARS[0], HIST_YEARS[1] + 1))
+    hist_years = list(range(hist_start, HIST_YEARS[1] + 1))
     ib = pd.concat(ib_parts).groupby(["year", "basin"]).ibtracs_count.max().reset_index()
     ib = year_table(ib, "ibtracs_count", hist_years)
     ref_all = list(range(ref_years[0], ref_years[1] + 1))
@@ -207,7 +214,8 @@ def fit_bins(piv, min_size, max_size, y0, y1):
     return [(a, z, int(b["start_year"]), int(b["end_year"])) for a, z, b in zip(starts, ends, bins)]
 
 
-def make_bins_fixed(combined, min_size, max_size, breaks_on, floor_bins, clip, gl_clip, breaks_by="shared"):
+def make_bins_fixed(combined, min_size, max_size, breaks_on, floor_bins, clip, gl_clip, breaks_by="shared",
+                    hist_start=HIST_YEARS[0]):
     """Bins with the method fixes. Breaks from BayesPoisson on unscaled_storms (breaks_on='raw') or scaled_basin
     ('scaled'), over the years with data; each bin's mean and MAE from the scaled series over its data years; bins
     then stretched over neighbouring gap years so they tile the scenario's full year range; floor_bins floors each
@@ -219,7 +227,7 @@ def make_bins_fixed(combined, min_size, max_size, breaks_on, floor_bins, clip, g
     col = "unscaled_storms" if breaks_on == "raw" else "scaled_basin"
     rows = []
     for (m, v, s), g in combined.groupby(KEYS, sort=True):
-        y0, y1 = HIST_YEARS if s == "historical" else SSP_YEARS
+        y0, y1 = (hist_start, HIST_YEARS[1]) if s == "historical" else SSP_YEARS
         piv = g.pivot(index="year", columns="basin", values=col).sort_index().astype(float)
         sc = g.pivot(index="year", columns="basin", values="scaled_basin").sort_index().astype(float)
         if breaks_by == "shared":
@@ -316,6 +324,8 @@ def main():
     ap.add_argument("--min_size", type=int, default=_bins.MIN_SIZE)
     ap.add_argument("--max_size", type=int, default=_bins.MAX_SIZE)
     ap.add_argument("--max_bin", type=int, default=5)
+    ap.add_argument("--hist_start", type=int, default=HIST_YEARS[0],
+                    help="first historical year (default 1965 as in v3; 1985 drops 1965-1984 from the series)")
     ap.add_argument("--missing_years", choices=["zero", "missing"], default="zero",
                     help="years with no rows in a count file: 0 storms (v3) or missing")
     ap.add_argument("--floor", choices=["year", "bin"], default="year",
@@ -331,25 +341,32 @@ def main():
     if args.fixed:
         args.missing_years, args.floor, args.breaks_on, args.breaks_by = "missing", "bin", "raw", "basin"
     if args.ref_years is None:
-        args.ref_years = [1980, 2014] if args.fixed else [1965, 2014]
+        args.ref_years = [max(1980 if args.fixed else 1965, args.hist_start), 2014]
+    if not HIST_YEARS[0] <= args.hist_start < HIST_YEARS[1]:
+        ap.error(f"--hist_start must be in {HIST_YEARS[0]}-{HIST_YEARS[1] - 1}")
+    if args.ref_years[0] < args.hist_start:
+        ap.error(f"--ref_years starts {args.ref_years[0]}, before --hist_start {args.hist_start}")
     v3_method = (args.missing_years, args.floor, args.breaks_on, args.breaks_by) == ("zero", "year", "scaled", "shared")
     if args.validate and args.counts_suffix:
         ap.error("--validate rebuilds v3, which used the original counts: leave --counts_suffix empty")
-    if args.validate and (not v3_method or args.ref_years != [1965, 2014]):
-        ap.error("--validate rebuilds v3: leave the method fixes off and --ref_years at 1965 2014")
-    print(f"Settings: counts suffix '{args.counts_suffix}', reference {args.ref_years[0]}-{args.ref_years[1]}, floor "
+    if args.validate and (not v3_method or args.ref_years != [1965, 2014] or args.hist_start != HIST_YEARS[0]):
+        ap.error("--validate rebuilds v3: leave the method fixes off, --ref_years at 1965 2014, --hist_start 1965")
+    print(f"Settings: counts suffix '{args.counts_suffix}', historical from {args.hist_start}, "
+          f"reference {args.ref_years[0]}-{args.ref_years[1]}, floor "
           f"{args.clip} (GL {args.gl_clip}), bins {args.min_size}-{args.max_size} years, periods <= {args.max_bin} years")
     print(f"Method: missing years {args.missing_years}, floor per {args.floor}, breaks on {args.breaks_on} counts, "
           f"breaks {'per basin (GL left out)' if args.breaks_by == 'basin' else 'shared'}"
           f"{' (v3 method)' if v3_method else ''}")
 
     combined, mult = scale(find_count_files(args.counts_suffix), args.ref_years, args.clip, args.gl_clip,
-                           missing_as_missing=args.missing_years == "missing", floor_years=args.floor == "year")
+                           missing_as_missing=args.missing_years == "missing", floor_years=args.floor == "year",
+                           hist_start=args.hist_start)
     if v3_method:
         long_df, wide_df = make_bins(combined, args.min_size, args.max_size)
     else:
         long_df, wide_df = make_bins_fixed(combined, args.min_size, args.max_size, args.breaks_on,
-                                           args.floor == "bin", args.clip, args.gl_clip, args.breaks_by)
+                                           args.floor == "bin", args.clip, args.gl_clip, args.breaks_by,
+                                           hist_start=args.hist_start)
     long5 = split_rows(long_df, args.max_bin, keep_baseline=not v3_method)
     wide5 = split_rows(wide_df, args.max_bin, keep_baseline=not v3_method)
 

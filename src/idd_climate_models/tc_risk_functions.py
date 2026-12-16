@@ -116,6 +116,15 @@ def get_tracks_per_year(model, variant, scenario, time_period, basin, data_sourc
     return tracks_per_year
 
 
+def get_tracks_per_year_mean(model, variant, scenario, time_period, basin, data_source='cmip6'):
+    """The unrounded bin mean ({basin}_mean) for the same row as get_tracks_per_year."""
+    df = _load_time_bins_wide_df(data_source)
+    start_year, end_year = map(int, time_period.split('-'))
+    row = df[(df['model'] == model) & (df['variant'] == variant) & (df['scenario'] == scenario) &
+             (df['start_year'] == start_year) & (df['end_year'] == end_year)].iloc[0]
+    return float(row[f"{basin}_mean"])
+
+
 def create_tc_risk_config_dict(args):
     """
     Creates a complete TC-risk configuration dictionary.
@@ -172,6 +181,17 @@ def create_tc_risk_config_dict(args):
     )
     
     # Add additional parameters specific to this workflow
+    # Fractional storm counts (opt-in; orchestrator --fractional_counts): IDD_FRACTIONAL_TRACKS=1 passes the unrounded
+    # bin mean and the run's number of draws (rfc.NUM_DRAWS, from IDD_NUM_DRAWS), and
+    # tc_risk_vendored/util/compute.fractional_tracks places the storms across the draws (average over draws = mean).
+    if os.environ.get('IDD_FRACTIONAL_TRACKS') == '1':
+        config_dict['tracks_per_year_mean'] = get_tracks_per_year_mean(
+            model=args.model, variant=args.variant, scenario=args.scenario,
+            time_period=args.time_period, basin=args.basin, data_source=args.data_source)
+        config_dict['n_draws_total'] = int(rfc.NUM_DRAWS)
+        print(f"Fractional storm counts: mean {config_dict['tracks_per_year_mean']:.3f} storms/yr placed across "
+              f"{config_dict['n_draws_total']} draws (rounded count would be {tracks_per_year})")
+
     config_dict.update({
         'file_type': rfc.tc_risk_file_type,
         'tracks_per_year': tracks_per_year,
@@ -312,6 +332,9 @@ def execute_tc_risk_with_config(config_dict, script_name='compute', args=None, d
                         climada_input_path = (rfc.CLIMADA_INPUT_PATH / args.data_source / args.model / 
                                             args.variant / args.scenario / args.time_period / args.basin)
                         marker_path = climada_input_path / f".nc_draw_{draw_num:04d}.complete"
+                        # A draw with no storms writes no climada file, so the folder may not exist yet
+                        # (fractional storm counts can give 0 storms in a draw); the marker still records it as done.
+                        marker_path.parent.mkdir(parents=True, exist_ok=True)
                         marker_path.touch()
                         try:
                             marker_path.chmod(0o775)

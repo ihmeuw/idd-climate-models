@@ -298,6 +298,22 @@ MODIFIED FOR BATCHING:
 - Loads input files once per batch (not once per draw)
 - Properly names output files with draw suffixes
 """
+def fractional_tracks(n_mean, draw, t, n_draws):
+    """Storms one draw makes in year t of a period (t = 0 for its first year) when the bin mean n_mean is fractional
+    (IDD, 16 Dec 2026; storms meeting 15 Dec: place the storms across the draws, no formula). Every draw makes
+    floor(n_mean); k = round(frac(n_mean) x n_draws) of the n_draws draws make one more. Year t's k draws start where
+    year t-1's ended (draws t*k mod n_draws onwards, wrapping past the last draw), so the extra storms rotate through
+    the draws year by year: each draw gets one in about frac(n_mean) of the years, and the average over the draws is
+    n_mean within 0.5 / n_draws. A draw makes 0 storms in a year when n_mean is below 1 and it isn't among the k.
+    Example, n_mean 1.75 and 100 draws: k = 75; year 0 draws 0-74 make 2 and 75-99 make 1, year 1 draws 75-99 and
+    0-49 make 2, and so on."""
+    n = int(np.floor(n_mean))
+    k = int(round((n_mean - n) * n_draws))
+    if k <= 0:
+        return max(0, n)
+    return max(0, n + int((draw - t * k) % n_draws < k))
+
+
 def run_downscaling(basin_id, config_dict, client=None, draws_to_run=None, post_process_callback=None):
     """
     Run downscaling for specified draws.
@@ -316,6 +332,14 @@ def run_downscaling(basin_id, config_dict, client=None, draws_to_run=None, post_
     if draws_to_run is None:
         draws_to_run = list(range(250))
     n_tracks = config_dict['tracks_per_year']   # number of tracks per year
+    # Fractional storm counts (IDD): when the config carries 'tracks_per_year_mean' (the unrounded bin mean), the
+    # storms are placed across the run's draws ('n_draws_total') by fractional_tracks, so the average over the draws
+    # is the bin mean instead of round(mean). Without the key every draw makes n_tracks, as before.
+    n_mean = config_dict.get('tracks_per_year_mean')
+    def tracks_for(draw, yr):
+        if n_mean is None:
+            return n_tracks
+        return fractional_tracks(n_mean, draw, yr - config_dict['start_year'], config_dict.get('n_draws_total', 100))
     b = basins.TC_Basin(basin_id, config_dict)
     yearS = config_dict['start_year']
     yearE = config_dict['end_year']
@@ -358,8 +382,9 @@ def run_downscaling(basin_id, config_dict, client=None, draws_to_run=None, post_
             lazy_results = []
             f_args = []
             for yr in range(yearS, yearE+1):
-                lazy_result = dask.delayed(run_tracks)(yr, n_tracks, b, config_dict)
-                f_args.append((yr, n_tracks, b))
+                nt_yr = tracks_for(draw_num, yr)
+                lazy_result = dask.delayed(run_tracks)(yr, nt_yr, b, config_dict)
+                f_args.append((yr, nt_yr, b))
                 lazy_results.append(lazy_result)
             
             s = time.time()

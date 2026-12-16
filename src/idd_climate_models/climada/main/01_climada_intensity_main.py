@@ -78,6 +78,26 @@ def read_custom_tracks_nc(
     return nc_file
 
 
+def tc_risk_draw_has_no_storms(
+    source_id: str,
+    variant_label: str,
+    experiment_id: str,
+    batch_year: str,
+    basin: str,
+    draw: int,
+) -> bool:
+    """True when tc_risk finished this draw but it has no storms in this basin-period: no track file, and tc_risk's
+    completion marker (.nc_draw_####.complete, written beside the track files) is there. Fractional storm counts
+    (tc_risk_vendored/util/compute.fractional_tracks) can leave a draw with 0 storms when a period's mean times its
+    years is below 1; tc_risk then writes the marker and no file. A missing file without the marker is still an
+    error (tc_risk not run or not finished), raised by read_custom_tracks_nc."""
+    start_year, end_year = batch_year.split("-")
+    draw_text = "" if draw == 0 else f"_e{draw - 1}"
+    folder = ROOT_PATH / source_id / variant_label / experiment_id / batch_year / basin
+    nc_file = folder / f"tracks_{basin}_{source_id}_{experiment_id}_{variant_label}_{start_year}01_{end_year}12{draw_text}.nc"
+    return not nc_file.exists() and (folder / f".nc_draw_{draw:04d}.complete").exists()
+
+
 def read_single_storm_from_dataset(ds_all, storm_index: int) -> xr.Dataset:
     """
     Slice a single storm from an open dataset, returning only valid (non-NaN)
@@ -1702,6 +1722,22 @@ def process_single_draw(draw_info) -> list[int]:
         draw=draw,
         save_root=save_root,
     )
+
+    # A draw with no storms (fractional storm counts): nothing to compute. Mark it complete so Stage 2 can start;
+    # the later stages already read a draw without a Stage 1 store as one with no storms.
+    if tc_risk_draw_has_no_storms(source_id, variant_label, experiment_id, batch_year, basin, draw):
+        print(f"✅ Draw {draw} has no storms (tc_risk marked it done and wrote no track file); marking complete.")
+        write_draw_completion_marker(
+            log_root=log_dir,
+            source_id=source_id,
+            variant_label=variant_label,
+            experiment_id=experiment_id,
+            batch_year=batch_year,
+            basin=basin,
+            draw=draw,
+            run_config=run_config,
+        )
+        return []
 
     nc_file = read_custom_tracks_nc(
         source_id=source_id,

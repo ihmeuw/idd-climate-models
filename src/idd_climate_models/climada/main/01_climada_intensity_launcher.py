@@ -92,13 +92,22 @@ def count_tracks(ds: xr.Dataset) -> int:
     return ds.sizes["n_trk"]
 
 def single_storm_count(row: pd.Series) -> int:
-    ds = read_custom_tracks_nc(
-        source_id=row["source_id"],
-        variant_label=row["variant_label"],
-        experiment_id=row["experiment_id"],
-        batch_year=row["batch_year"],
-        basin=row["basin"],
-    )
+    try:
+        ds = read_custom_tracks_nc(
+            source_id=row["source_id"],
+            variant_label=row["variant_label"],
+            experiment_id=row["experiment_id"],
+            batch_year=row["batch_year"],
+            basin=row["basin"],
+        )
+    except FileNotFoundError:
+        # tc_risk marked draw 0 done but wrote no track file: it has no storms (fractional storm counts; the main
+        # script marks such draws complete). Without the marker the file is really missing.
+        folder = (ROOT_PATH / row["source_id"] / row["variant_label"] / row["experiment_id"] / row["batch_year"]
+                  / row["basin"])
+        if (folder / ".nc_draw_0000.complete").exists():
+            return 0
+        raise
     num_tracks = count_tracks(ds)
     ds.close()
     return num_tracks

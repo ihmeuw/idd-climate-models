@@ -120,6 +120,11 @@ _parser.add_argument("--skip_env_done", action="store_true",
 _parser.add_argument("--tc_risk_package", default=None,
                      help="Level 4: tc_risk parameter package (tc_risk_vendored/param_packages/<name>.json, e.g. v3), "
                           "passed to every task as TC_RISK_PACKAGE. Default: tc_risk as published")
+_parser.add_argument("--fractional_counts", action="store_true",
+                     help="Level 4: fractional storm counts. Every task gets IDD_FRACTIONAL_TRACKS=1 and the run's draw "
+                          "count, and tc_risk places each bin's unrounded mean ({basin}_mean) across the draws "
+                          "(tc_risk_vendored/util/compute.fractional_tracks) instead of making round(mean) in every "
+                          "draw. Default: whole counts ({basin}_int)")
 _parser.add_argument("--max_concurrent", type=int, default=5000,
                      help="most tasks running at once in the jobmon workflow (default 5000)")
 _parser.add_argument("--l4_memory", default=None,
@@ -185,6 +190,12 @@ if _args.num_draws:
     rfc.NUM_DRAWS = NUM_DRAWS = _args.num_draws
     _task_env.append(f"{rfc.NUM_DRAWS_ENV}={NUM_DRAWS}")
     print(f"Draws per basin-period: {NUM_DRAWS}")
+if _args.fractional_counts:
+    # the placement needs the run's number of draws, so pass it even when --num_draws is not given
+    _task_env.append("IDD_FRACTIONAL_TRACKS=1")
+    if not _args.num_draws:
+        _task_env.append(f"{rfc.NUM_DRAWS_ENV}={NUM_DRAWS}")
+    print(f"Fractional storm counts: each bin's mean placed across the {NUM_DRAWS} draws")
 if DATA_SOURCE == "cmip6" and DELETE_EXISTING_FOLDERS and not _args.output_root and not DRY_RUN \
         and _args.start_level <= 1 <= _args.end_level:
     # Without --output_root, the deletion before Level 1 would remove the team's CMIP6 tc_risk and CLIMADA input folders
