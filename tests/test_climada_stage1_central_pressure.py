@@ -251,5 +251,59 @@ class TestOverwriteCheck(unittest.TestCase):
         )
 
 
+class TestAxisymmetricWind(unittest.TestCase):
+    """ER11 gets tc_risk's axisymmetric wind (v_trks) from tc_risk's own track file."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        rng = np.random.default_rng(0)
+        v = rng.uniform(15, 60, (4, 6))
+        v[:, 5] = np.nan
+        self.raw = xr.Dataset(
+            {"v_trks": (("n_trk", "time"), v), "vmax_trks": (("n_trk", "time"), v + 4.0)},
+            coords={"n_trk": np.arange(4), "time": np.arange(6) * 3600.0},
+        )
+        self.raw_file = self.tmp / "tracks.nc"
+        self.raw.to_netcdf(self.raw_file)
+        # The CLIMADA input file keeps the valid storms (here tc_risk storms 0, 2 and 3), labelled by tc_risk index.
+        keep = [0, 2, 3]
+        self.ds = xr.Dataset(
+            {"max_sustained_wind": (("n_trk", "time"), self.raw.vmax_trks.values[keep])},
+            coords={"n_trk": keep, "time": self.raw.time.values},
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_takes_v_trks_of_the_same_storms(self):
+        out = stage1.use_axisymmetric_wind(self.ds, self.raw_file)
+        np.testing.assert_array_equal(out.max_sustained_wind.values, self.raw.v_trks.values[[0, 2, 3]])
+        self.assertEqual(out.max_sustained_wind.dims, ("n_trk", "time"))
+
+    def test_refuses_files_that_do_not_match(self):
+        wrong = self.ds.assign(max_sustained_wind=self.ds.max_sustained_wind + 1.0)
+        with self.assertRaises(ValueError):
+            stage1.use_axisymmetric_wind(wrong, self.raw_file)
+        with self.assertRaises(ValueError):
+            stage1.use_axisymmetric_wind(self.ds.isel(time=slice(0, 5)), self.raw_file)
+
+    def test_missing_tc_risk_file_raises(self):
+        with self.assertRaises(FileNotFoundError):
+            stage1.use_axisymmetric_wind(self.ds, self.tmp / "missing.nc")
+
+    def test_er11_needs_knots_and_tc_risk_files(self):
+        import argparse
+        import stage1_run_config as rc
+        parser = argparse.ArgumentParser()
+        with mock.patch.object(parser, "error", side_effect=SystemExit) as err:
+            rc.check_run_options(parser, argparse.Namespace(convert_wind_to_knots=True))
+            err.assert_not_called()
+            with self.assertRaises(SystemExit):
+                rc.check_run_options(parser, argparse.Namespace(convert_wind_to_knots=False))
+            with mock.patch.object(rc.src, "TC_RISK_OUTPUT_ROOT", None):
+                with self.assertRaises(SystemExit):
+                    rc.check_run_options(parser, argparse.Namespace(convert_wind_to_knots=True))
+
+
 if __name__ == "__main__":
     unittest.main()

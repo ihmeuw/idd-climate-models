@@ -100,6 +100,29 @@ def tc_risk_draw_has_no_storms(
     return not nc_file.exists() and (folder / f".nc_draw_{draw:04d}.complete").exists()
 
 
+def use_axisymmetric_wind(ds_all: xr.Dataset, raw_file: Path) -> xr.Dataset:
+    """
+    Replace max_sustained_wind (tc_risk's vmax_trks: axisymmetric wind plus the storm's forward motion,
+    tc_wind.axi_to_max_wind) with tc_risk's axisymmetric wind v_trks (m/s, same "kn" label) from tc_risk's own
+    track file. CLIMADA's ER11 adds forward motion to the profile itself, so feeding it vmax_trks would count it
+    twice. Call after the central pressure fit, which uses the max wind.
+
+    The CLIMADA input file keeps tc_risk's valid storms, labelled by their tc_risk index (n_trk), on tc_risk's time
+    axis; the stored max wind must equal tc_risk's vmax_trks for those storms, else the files do not match.
+    """
+    if not raw_file.exists():
+        raise FileNotFoundError(f"tc_risk track file not found (needed for the ER11 wind field): {raw_file}")
+    with xr.open_dataset(raw_file) as raw:
+        idx = ds_all["n_trk"].values.astype(int)
+        if raw.sizes["time"] != ds_all.sizes["time"] or (idx.size and idx.max() >= raw.sizes["n_trk"]):
+            raise ValueError(f"{raw_file} does not match the CLIMADA input file (storms or time steps)")
+        vmax = raw["vmax_trks"].values[idx]
+        v_axi = raw["v_trks"].values[idx]
+    if not np.allclose(vmax, ds_all["max_sustained_wind"].values, equal_nan=True):
+        raise ValueError(f"max wind in {raw_file} differs from the CLIMADA input file: not the same storms")
+    return ds_all.assign(max_sustained_wind=(ds_all["max_sustained_wind"].dims, v_axi))
+
+
 def read_single_storm_from_dataset(ds_all, storm_index: int) -> xr.Dataset:
     """
     Slice a single storm from an open dataset, returning only valid (non-NaN)
@@ -1767,6 +1790,10 @@ def process_single_draw(draw_info) -> list[int]:
         # central_pressure, so storm selection uses the pressure CLIMADA sees.
         if reestimate_central_pressure:
             ds_all = estimate_central_pressure_with_climada(ds_all)
+
+        # ER11 profile from tc_risk's axisymmetric wind (after the pressure fit, which uses the max wind).
+        if WINDFIELD_MODEL == "ER11":
+            ds_all = use_axisymmetric_wind(ds_all, src.TC_RISK_OUTPUT_ROOT / nc_file.relative_to(ROOT_PATH))
 
         storm_indices = get_storm_indices(ds_all)
 

@@ -494,7 +494,8 @@ def create_storm_list_file(ds_multi, args):
             "lon": (("n_trk", "time"), lon),
             "lat": (("n_trk", "time"), lat),
             # NOTE: vmax_trks is m/s although the file attribute below says "kn" (legacy label, left as is;
-            # CLIMADA's H08 wind field uses pressure, and stage 1 converts m/s -> kn for its pressure fit).
+            # stage 1 converts m/s -> kn with --convert_wind_to_knots, required for its ER11 wind field). ER11
+            # itself is fed tc_risk's axisymmetric wind v_trks, read from tc_risk's own track file by stage 1.
             "max_sustained_wind": (("n_trk", "time"), ds_multi["vmax_trks"].values),
             # Legacy, unused by current CLIMADA runs: stage 1 re-estimates it (see add_tc_params docstring).
             "central_pressure": (("n_trk", "time"), ds_multi["central_pressure"].values),

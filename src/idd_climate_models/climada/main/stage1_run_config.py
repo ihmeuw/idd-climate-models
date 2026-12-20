@@ -22,14 +22,20 @@ MS_TO_KN = 1.943844
 # CLIMADA wind field model (TropCyclone.from_tracks model=...). ER11 (Emanuel and Rotunno 2011) from 2026-12-20: the
 # wind profile comes from max wind and radius of max wind (CLIMADA's IBTrACS fit to central pressure, as tc_risk tracks
 # carry no radius). Stage 1 results written before then used CLIMADA's default, H08 (Holland 2008, pressure-driven).
+# ER11's max wind is tc_risk's axisymmetric wind (v_trks), not its max wind (vmax_trks): vmax_trks already includes
+# the storm's forward motion (tc_wind.axi_to_max_wind) and CLIMADA adds forward motion to the ER11 profile again.
 WINDFIELD_MODEL = "ER11"
+WINDFIELD_DESCRIPTIONS = {
+    "H08": "H08 (climada TropCyclone.from_tracks)",
+    "ER11": "ER11 (climada TropCyclone.from_tracks) on tc_risk's axisymmetric wind v_trks",
+}
 
 
 def build_run_config(
     reestimate_central_pressure: bool, convert_wind_to_knots: bool, windfield_model: str = WINDFIELD_MODEL
 ) -> dict:
     return {
-        "windfield_model": f"{windfield_model} (climada TropCyclone.from_tracks)",
+        "windfield_model": WINDFIELD_DESCRIPTIONS[windfield_model],
         "central_pressure_source": (
             "climada_fit: climada.hazard.tc_tracks._estimate_pressure"
             "(lat, lon in -180..180, v_max in kn)"
@@ -61,6 +67,11 @@ def check_run_options(parser: argparse.ArgumentParser, args: argparse.Namespace)
         parser.error(
             "the ER11 wind field uses the tracks' max wind, stored in m/s under a 'kn' label: "
             "pass --convert_wind_to_knots"
+        )
+    if WINDFIELD_MODEL == "ER11" and src.TC_RISK_OUTPUT_ROOT is None:
+        parser.error(
+            "the ER11 wind field uses tc_risk's axisymmetric wind from tc_risk's own track files, and this source's "
+            "CLIMADA inputs (ERA5: 5-year files from yearly tc_risk runs) do not match them file for file"
         )
 
 

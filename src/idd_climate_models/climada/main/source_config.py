@@ -129,6 +129,11 @@ else:
 
 TASKS_CSV = INPUT_ROOT / "level_4_task_assignments.csv"
 
+# tc_risk's own track files, with the same names as the CLIMADA input files, under <run root>/tc_risk/output/cmip6.
+# Stage 1 reads tc_risk's axisymmetric wind (v_trks) from them for the ER11 wind field. ERA5's CLIMADA inputs are
+# 5-year files built from tc_risk's yearly runs, so there is no file-for-file match: None.
+TC_RISK_OUTPUT_ROOT = None if IS_ERA5 else INPUT_ROOT.parents[2] / "tc_risk" / "output" / INPUT_ROOT.name
+
 
 def out(stage: str, admin_level: int | str | None = None) -> Path:
     """Output root for a stage, the run's tag in the version's place:
