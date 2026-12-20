@@ -204,11 +204,20 @@ class TestOverwriteCheck(unittest.TestCase):
             self._main(reestimate_central_pressure=True)
         run.assert_called_once()
 
-    def test_pre_run_config_results_resume_under_default_options(self):
+    def test_pre_run_config_results_resume_under_legacy_options(self):
         self._make_existing_results(draw=0)
-        with mock.patch.object(stage1, "run_parallel", return_value=[[], []]) as run:
-            self._main()
+        with mock.patch.object(stage1, "build_run_config", return_value=LEGACY_RUN_CONFIG):
+            with mock.patch.object(stage1, "run_parallel", return_value=[[], []]) as run:
+                self._main()
         run.assert_called_once()
+
+    def test_pre_run_config_results_refused_under_er11(self):
+        # Results written before run configs were recorded used H08; the ER11
+        # default must not resume them.
+        self._make_existing_results(draw=0)
+        with mock.patch.object(stage1, "run_parallel", side_effect=AssertionError("must not run")):
+            with self.assertRaises(SystemExit):
+                self._main()
 
     def test_overwrite_okay_proceeds_and_threads_options(self):
         self._make_existing_results(draw=0)
@@ -235,7 +244,8 @@ class TestOverwriteCheck(unittest.TestCase):
         )
 
     def test_legacy_config_is_default_options(self):
-        self.assertEqual(LEGACY_RUN_CONFIG, build_run_config(False, False))
+        self.assertEqual(LEGACY_RUN_CONFIG, build_run_config(False, False, windfield_model="H08"))
+        self.assertNotEqual(LEGACY_RUN_CONFIG, build_run_config(False, False))
         self.assertEqual(
             stage1.log_dir_for(Path("/x/stage1_v3")), Path("/x/stage1_v3_log"),
         )

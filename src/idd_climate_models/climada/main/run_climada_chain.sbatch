@@ -26,7 +26,7 @@ export PATH=/mnt/share/code/mfiking/miniconda3/envs/climada_env/bin:$PATH
 export CLIMADA_SOURCE=${CLIMADA_SOURCE:?set CLIMADA_SOURCE=era5 or cmip6} PYTHONUNBUFFERED=1
 cd $D
 STEPS=(
-  "01_climada_intensity_launcher.py --reestimate_central_pressure ${STAGE1_ARGS:-}"
+  "01_climada_intensity_launcher.py --reestimate_central_pressure --convert_wind_to_knots ${STAGE1_ARGS:-}"
   "02_relative_risk_launcher.py ${STAGE2_ARGS:-}"
   "03_admin_level_paf_launcher.py --admin_level 0 ${STAGE3_ARGS:-} ${STAGE3_ADMIN0_ARGS:-}"
   "03_admin_level_paf_launcher.py --admin_level 1 ${STAGE3_ARGS:-} ${STAGE3_ADMIN1_ARGS:-}"

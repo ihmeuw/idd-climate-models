@@ -19,9 +19,17 @@ DEFAULT_SAVE_ROOT = src.out("stage1")
 # m/s -> knots, same factor add_tc_params uses before estimating pressure.
 MS_TO_KN = 1.943844
 
+# CLIMADA wind field model (TropCyclone.from_tracks model=...). ER11 (Emanuel and Rotunno 2011) from 2026-12-20: the
+# wind profile comes from max wind and radius of max wind (CLIMADA's IBTrACS fit to central pressure, as tc_risk tracks
+# carry no radius). Stage 1 results written before then used CLIMADA's default, H08 (Holland 2008, pressure-driven).
+WINDFIELD_MODEL = "ER11"
 
-def build_run_config(reestimate_central_pressure: bool, convert_wind_to_knots: bool) -> dict:
+
+def build_run_config(
+    reestimate_central_pressure: bool, convert_wind_to_knots: bool, windfield_model: str = WINDFIELD_MODEL
+) -> dict:
     return {
+        "windfield_model": f"{windfield_model} (climada TropCyclone.from_tracks)",
         "central_pressure_source": (
             "climada_fit: climada.hazard.tc_tracks._estimate_pressure"
             "(lat, lon in -180..180, v_max in kn)"
@@ -36,8 +44,24 @@ def build_run_config(reestimate_central_pressure: bool, convert_wind_to_knots: b
     }
 
 
-# Results written before run configs were recorded used the default choices.
-LEGACY_RUN_CONFIG = build_run_config(False, False)
+# Results written before run configs were recorded used the default choices and the H08 wind field. Configs recorded
+# before 2026-12-20 have no windfield_model entry (H08), so they never match a new ER11 run and are not resumed.
+LEGACY_RUN_CONFIG = build_run_config(False, False, windfield_model="H08")
+
+
+def check_run_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """
+    ER11 builds each wind profile from the track's max wind, which the input
+    files hold in m/s under a "kn" label (tc_risk_functions.py). Without
+    --convert_wind_to_knots CLIMADA would read 50 m/s as 50 kn (26 m/s) and every
+    storm would come out at about half its wind. (H08 recomputes max wind from
+    pressure, so the label did not matter before.)
+    """
+    if WINDFIELD_MODEL == "ER11" and not args.convert_wind_to_knots:
+        parser.error(
+            "the ER11 wind field uses the tracks' max wind, stored in m/s under a 'kn' label: "
+            "pass --convert_wind_to_knots"
+        )
 
 
 def log_dir_for(save_root: Path) -> Path:

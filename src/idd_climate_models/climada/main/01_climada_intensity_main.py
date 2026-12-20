@@ -29,8 +29,10 @@ from stage1_run_config import (
     DEFAULT_SAVE_ROOT,
     LEGACY_RUN_CONFIG,
     MS_TO_KN,
+    WINDFIELD_MODEL,
     add_run_option_args,
     build_run_config,
+    check_run_options,
     log_dir_for,
 )
 
@@ -374,10 +376,14 @@ def generate_basin_centroids(
 
 def generate_hazard_per_track(tc_tracks: TCTracks, centroids: Centroids) -> TropCyclone:
     """
-    Generate CLIMADA TropCyclone hazard object from TCTracks and Centroids.
+    Generate CLIMADA TropCyclone hazard object from TCTracks and Centroids, with the
+    ER11 wind field (Emanuel and Rotunno 2011; WINDFIELD_MODEL in stage1_run_config,
+    which also records it in the run config) instead of CLIMADA's default H08.
     """
 
-    haz = TropCyclone.from_tracks(tc_tracks, centroids=centroids, store_windfields=True)
+    haz = TropCyclone.from_tracks(
+        tc_tracks, centroids=centroids, model=WINDFIELD_MODEL, store_windfields=True
+    )
 
     return haz
 
@@ -1914,6 +1920,7 @@ if __name__ == "__main__":
     add_run_option_args(parser)
 
     args = parser.parse_args()
+    check_run_options(parser, args)
 
     main(
         source_id=args.source_id,

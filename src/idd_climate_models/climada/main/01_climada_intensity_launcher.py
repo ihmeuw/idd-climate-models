@@ -15,6 +15,7 @@ from stage1_run_config import (
     LEGACY_RUN_CONFIG,
     add_run_option_args,
     build_run_config,
+    check_run_options,
     log_dir_for,
 )
 
@@ -32,6 +33,7 @@ parser.add_argument("--runtime_min", type=int, default=None,
 parser.add_argument("--max_concurrent", type=int, default=None,
                     help="max tasks running at once (default: no limit); total memory = this x --memory_gb")
 args = parser.parse_args()
+check_run_options(parser, args)
 
 RUN_CONFIG = build_run_config(args.reestimate_central_pressure, args.convert_wind_to_knots)
 RUN_OPTION_FLAGS = " ".join(

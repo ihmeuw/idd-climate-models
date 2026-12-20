@@ -37,7 +37,10 @@ with bcreiner (2026-11-30, /mnt/share/scratch/users/mfiking/cmip6_v4_bins/seed_t
                            years with data, then each bin is stretched over the gap years next to it (the first bin back
                            to 1965), so the periods still cover 1965-2014 and 2015-2100
   --floor bin              no floor on yearly counts: factor = IBTrACS sum / raw sum (multiply first), and the floor
-                           (--clip, GL --gl_clip) applies to each bin's final count
+                           (--clip, GL --gl_clip) applies to each bin's final count. NOT used for production (team
+                           decision 2026-12-16): in runs with mostly zero-storm years a large factor turns a few storms
+                           into jumps between bins (e.g. CMCC-ESM2 NA 5 -> 41 -> 13 storms/yr), trends that are noise.
+                           Production floors each year first (--floor year, the default)
   --breaks_on raw          BayesPoisson finds the breaks on the unscaled counts; each bin's mean is then the mean of the
                            scaled series (unscaled x factor) over the bin
   --breaks_by basin        a separate BayesPoisson fit for each of the seven basins; GL is not fitted, so it moves no
@@ -51,16 +54,25 @@ with bcreiner (2026-11-30, /mnt/share/scratch/users/mfiking/cmip6_v4_bins/seed_t
                            before it are dropped, so the files that start in 1970 have no missing years left to treat.
                            The multiplier window then defaults to hist_start-2014; an explicit --ref_years must not
                            start earlier. No 1965-1969 baseline period is written.
-  --fixed                  the recommended v4 method (2026-12-01): all four fixes above and --ref_years 1980 2014 (an
-                           explicit --ref_years wins). The 10-draw tc_risk test of 2026-11-29 used the first three fixes
-                           with shared breaks and 1965-2014: --missing_years missing --floor bin --breaks_on raw
+  --fixed                  the v4 method recommended on 2026-12-01, multiply then floor: all four fixes above and
+                           --ref_years 1980 2014 (an explicit --ref_years wins). Superseded by the production method
+                           below. The 10-draw tc_risk test of 2026-11-29 used the first three fixes with shared breaks
+                           and 1965-2014: --missing_years missing --floor bin --breaks_on raw
   With any fix on, the historical 1965-1969 batch (CLIMADA's baseline, dropped by source_config.drop_baseline) is kept
   as its own period, as in v3; the rest of each bin is split into periods of at most --max_bin years.
 
+Production method (2026-12-16), floor then multiply from 1985 (TS2): each basin-year floored at 1, then x M1 = IBTrACS /
+floored TE over 1985-2014; breaks found per basin on the floored, unscaled counts:
+  --counts_suffix americas_fix --hist_start 1985 --missing_years missing --breaks_on raw --breaks_by basin
+TS3 = TS2 x M2 (landfall scalar from the first tc_risk run on TS2, all landfalls, no floor after) is made outside this
+script: make_ts3_bins.py in tropical-storms/cmip6_v4_ftm_ref/scripts. Outputs: storm_counts/cmip6_v4_ts2 (TS2),
+storm_counts/cmip6_v4_ts3 (TS3, what tc_risk ran on), run root tropical-storms/cmip6_v4_ts3.
+
 Run (climada_env):
   python 00_create_cmip6_time_bins.py --validate --out_dir <empty scratch folder>
-  python 00_create_cmip6_time_bins.py --counts_suffix americas_fix --fixed --out_dir /mnt/team/rapidresponse/pub/tropical-storms/storm_counts/cmip6_v4
-  (v3 method on the new counts: drop --fixed)
+  python 00_create_cmip6_time_bins.py --counts_suffix americas_fix --hist_start 1985 --missing_years missing --breaks_on raw --breaks_by basin --out_dir <new folder>
+      (production TS2, floor then multiply)
+  (multiply then floor, not used: --counts_suffix americas_fix --hist_start 1985 --fixed; v3 method: no method options)
 """
 import argparse
 import glob
