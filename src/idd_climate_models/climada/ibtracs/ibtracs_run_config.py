@@ -14,6 +14,12 @@ variable IBTRACS_VARIANT. Launchers pass it on to each task's command, so a whol
 Run a launcher for the all-agency variant with:  IBTRACS_VARIANT=all_agencies python 0X_..._launcher.py
 Run every stage for the official variant with:   IBTRACS_VARIANT=official sbatch run_ibtracs_chain.sbatch
 
+Wind field (20 Dec 2026): ER11 (Emanuel and Rotunno 2011) instead of CLIMADA's default H08, to match the CMIP6 stage 1.
+ER11's max wind is the storm's rotating wind: IBTrACS max wind is ground-relative, so stage 1 subtracts CLIMADA's own
+forward speed first (as CLIMADA's H10 does) and CLIMADA adds it back once. ER11 outputs get their own folders
+(ibtracs_official_filled_er11_stage*/ibtracs/official_filled_er11/..., ibtracs_all_er11_stage*/...); the H08 runs keep
+theirs.
+
 Optional, for reruns kept apart from the main outputs:
   IBTRACS_OUTPUT_ROOT  folder holding the stage folders (default .../tropical-storms/climada/output)
   IBTRACS_TASKS_CSV    csv with columns year,basin; launchers only submit tasks for those basin-years
@@ -39,7 +45,11 @@ TASKS_CSV = os.environ.get("IBTRACS_TASKS_CSV")
 # _PREFIX) so runs with estimate_missing=True never mix with the earlier official outputs (estimate_missing=False),
 # which stay in ibtracs_stage*/ibtracs/official.
 SOURCE_ID = "ibtracs"
-VARIANT_LABEL = "official_filled" if IBTRACS_VARIANT == "official" else IBTRACS_VARIANT
+# CLIMADA wind field model (TropCyclone.from_tracks model=...); its name ends every output folder name, so runs with
+# different wind fields never mix (the H08 runs, before 20 Dec 2026, have no suffix).
+WINDFIELD_MODEL = "ER11"
+_WF = "" if WINDFIELD_MODEL == "H08" else f"_{WINDFIELD_MODEL.lower()}"
+VARIANT_LABEL = ("official_filled" if IBTRACS_VARIANT == "official" else IBTRACS_VARIANT) + _WF
 EXPERIMENT_ID = "historical"
 
 YEARS = list(range(1950, 2026)) if IS_ALL else list(range(1970, 2026))
@@ -59,7 +69,7 @@ ESTIMATE_MISSING = True
 POP_TOTALS_PATH = MODEL_ROOT / ("fhs_population_2023_all_years_1950_2100.parquet" if IS_ALL
                                 else "fhs_population_2023_all_years.parquet")
 
-_PREFIX = "ibtracs_all" if IS_ALL else "ibtracs_official_filled"   # earlier official run: "ibtracs"
+_PREFIX = ("ibtracs_all" if IS_ALL else "ibtracs_official_filled") + _WF   # earlier official run: "ibtracs"
 
 
 def stage_root(name: str) -> Path:

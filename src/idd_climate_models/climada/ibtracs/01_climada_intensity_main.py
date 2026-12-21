@@ -20,6 +20,7 @@ import geopandas as gpd  # type: ignore
 import rasterra as rt  # type: ignore
 
 from climada.hazard import TCTracks, TropCyclone, Centroids
+from climada.hazard.trop_cyclone.trop_cyclone_windfields import tctrack_to_si
 import ibtracs_run_config as cfg  # IBTRACS_VARIANT: official (default) or all_agencies
 from shapely.geometry import box  # type: ignore
 from affine import Affine  # type: ignore
@@ -171,12 +172,45 @@ def generate_storm_specific_basin(storm_event, res=0.1, buffer_deg=5.0):
 #    Hazard Generation Functions     #
 ######################################
 
+MS_TO_KN = 1.943844
+
+
+def rotating_wind_tracks(tc_tracks: TCTracks) -> TCTracks:
+    """
+    Copies of the tracks with max wind minus the storm's forward speed, for ER11.
+
+    IBTrACS max wind is ground-relative (it includes the storm's forward motion). CLIMADA's ER11
+    takes max wind as the rotating wind and adds forward motion to the profile itself; for H08/H10
+    CLIMADA subtracts it first, for ER11 it does not. So subtract CLIMADA's own forward speed
+    (vtrans_norm from tctrack_to_si, capped at 30 kn, 0 at the first point), as CLIMADA's H10 does,
+    and ER11's peak plus the forward speed CLIMADA adds back matches the observed max wind. This
+    matches the CMIP6 stage 1, which feeds ER11 tc_risk's axisymmetric wind. The originals are not
+    changed.
+    """
+    out = []
+    for track in tc_tracks.data:
+        unit = track.attrs.get("max_sustained_wind_unit")
+        if unit not in ("kn", "knots"):
+            raise ValueError(f"{track.attrs.get('sid')}: max wind unit {unit!r}, expected kn")
+        vtrans_kn = tctrack_to_si(track)["vtrans_norm"].values * MS_TO_KN
+        rotating = track.copy(deep=True)
+        rotating["max_sustained_wind"].values[:] = np.maximum(
+            0.0, rotating["max_sustained_wind"].values - vtrans_kn
+        )
+        out.append(rotating)
+    return TCTracks(data=out)
+
+
 def generate_hazard_per_track(tc_tracks: TCTracks, centroids: Centroids) -> TropCyclone:
     """
-    Generate CLIMADA TropCyclone hazard object from TCTracks and Centroids.
+    Generate CLIMADA TropCyclone hazard object from TCTracks and Centroids, with the wind
+    field cfg.WINDFIELD_MODEL (ER11: on the rotating wind, see rotating_wind_tracks).
     """
-
-    haz = TropCyclone.from_tracks(tc_tracks, centroids=centroids, store_windfields=True)
+    if cfg.WINDFIELD_MODEL == "ER11":
+        tc_tracks = rotating_wind_tracks(tc_tracks)
+    haz = TropCyclone.from_tracks(
+        tc_tracks, centroids=centroids, model=cfg.WINDFIELD_MODEL, store_windfields=True
+    )
 
     return haz
 
