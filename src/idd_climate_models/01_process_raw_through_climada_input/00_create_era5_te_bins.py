@@ -13,6 +13,14 @@ BayesPoisson only; cell 20 export), copied below without the ruptures-based meth
     mae = mean absolute deviation (3 decimals)
 --validate_gcm reruns this on the GCM combined_complete_data.csv and compares with bayespoisson_time_bins.csv.
 
+--breaks_by basin --breaks_on raw (the CMIP6 production method, floor then multiply, 2026-12-16; ERA5 rerun 2026-12-20):
+  a separate BayesPoisson fit for each of the seven basins on its floored, unscaled TE counts (unscaled_storms), so a
+  basin's breaks come from its own counts and not from the multiplier or the other basins; each bin's mean and MAE are
+  then taken from that basin's scaled series. GL is not fitted: in the one-year layout each year carries its own scaled
+  GL value. tc_risk runs ERA5 as one-year periods, so each year simply takes each basin's own bin mean (no common
+  segments needed). Writes the long bins file (one row per basin x its own bin) and the one-year files; no wide bins
+  file (basins have different bins). Tags get _breaks_raw_basin.
+
 Writes (create-only) to --out_dir, tag taken from the input name (era5_te_scaled_yearly_<tag>.csv):
   era5_te_bayespoisson_bins_<tag>.csv            long, GCM bins format (one row per bin x basin)
   era5_te_bayespoisson_bins_wide_<tag>.csv       wide, GCM bins format (one row per bin)
@@ -22,6 +30,8 @@ Writes (create-only) to --out_dir, tag taken from the input name (era5_te_scaled
                                                  equals running the bins split into <=5-year periods.
 
 Run: python 00_create_era5_te_bins.py --yearly <era5_te_scaled_yearly_....csv> [--first_year 1950 --last_year 2025]
+     ERA5 floor-then-multiply rerun: --yearly ..._1985_2025_ref1985_2014_..._deg0p25.csv --variant deg0p25
+         --breaks_by basin --breaks_on raw
      python 00_create_era5_te_bins.py --validate_gcm
 """
 import argparse
@@ -228,6 +238,27 @@ def bin_rows(series_df, keys, min_size, max_size):
     return rows
 
 
+def bin_rows_by_basin(series_df, keys, min_size, max_size, breaks_on):
+    """Per-basin bins: for each of the seven basins, BayesPoisson on that basin alone (unscaled_storms for
+    breaks_on='raw', scaled_basin for 'scaled'); mean and MAE from the basin's scaled series over each bin.
+    Returns long rows (bin_idx counts each basin's own bins); GL is not binned."""
+    col = 'unscaled_storms' if breaks_on == 'raw' else 'scaled_basin'
+    rows = []
+    for basin in [b for b in sorted(series_df.basin.unique()) if b != 'GL']:
+        g = series_df[series_df.basin == basin].set_index('year').sort_index()
+        fit_df = g[[col]].astype(float).rename(columns={col: basin})
+        det = BayesPoissonBinner(fit_df, min_size=min_size, max_size=max_size)
+        bins = det._compute_fit_metrics(det.run_bayes_poisson())['bins']
+        for bin_idx, b in enumerate(bins):
+            seg = g.loc[int(b['start_year']):int(b['end_year']), 'scaled_basin'].astype(float)
+            mean_val = float(seg.mean())
+            rows.append({**keys, 'method': METHOD, 'bin_idx': bin_idx, 'start_year': int(b['start_year']),
+                         'end_year': int(b['end_year']), 'bin_size': int(b['size']), 'basin': basin,
+                         'mean_storms': round(mean_val, 3), 'int_storms': int(round(mean_val)),
+                         'mae': round(float((seg - mean_val).abs().mean()), 3)})
+    return rows
+
+
 def to_wide(long_df, keys):
     idx = keys + ['method', 'bin_idx', 'start_year', 'end_year', 'bin_size']
     w = long_df.pivot_table(index=idx, columns='basin', values=['mean_storms', 'int_storms'], aggfunc='first')
@@ -275,6 +306,10 @@ def main():
     ap.add_argument('--max_size', type=int, default=MAX_SIZE)
     ap.add_argument('--out_dir', type=Path, default=OUT_DIR)
     ap.add_argument('--validate_gcm', action='store_true')
+    ap.add_argument('--breaks_by', choices=['shared', 'basin'], default='shared',
+                    help='shared: one fit across basins (v3, model 5); basin: one fit per basin (CMIP6 production)')
+    ap.add_argument('--breaks_on', choices=['scaled', 'raw'], default='scaled',
+                    help='scaled: fit on scaled counts (v3); raw: on floored, unscaled TE counts (CMIP6 production)')
     args = ap.parse_args()
     if args.validate_gcm:
         validate_gcm(args.min_size, args.max_size)
@@ -295,21 +330,40 @@ def main():
     if args.variant != 'deg1p0' and not tag.endswith(f'_{args.variant}'):
         tag += f'_{args.variant}'
     keys = {'model': MODEL, 'variant': args.variant, 'scenario': SCENARIO}
-    long_df = pd.DataFrame(bin_rows(y, keys, args.min_size, args.max_size))
-    print(long_df[long_df.basin == 'GL'][['bin_idx', 'start_year', 'end_year', 'bin_size']].to_string(index=False))
+    per_basin = args.breaks_by == 'basin'
+    if (args.breaks_by, args.breaks_on) != ('shared', 'scaled'):
+        tag += f'_breaks_{args.breaks_on}_{args.breaks_by}'
+    if per_basin:
+        long_df = pd.DataFrame(bin_rows_by_basin(y, keys, args.min_size, args.max_size, args.breaks_on))
+        print(long_df[['basin', 'bin_idx', 'start_year', 'end_year', 'bin_size', 'mean_storms']].to_string(index=False))
+    else:
+        if args.breaks_on == 'raw':
+            ap.error('--breaks_on raw needs --breaks_by basin')
+        long_df = pd.DataFrame(bin_rows(y, keys, args.min_size, args.max_size))
+        print(long_df[long_df.basin == 'GL'][['bin_idx', 'start_year', 'end_year', 'bin_size']].to_string(index=False))
 
-    # One-year layout: each year carries its bin's counts
+    # One-year layout: each year carries its bin's counts (per basin: its own bin; GL: the year's own scaled value)
     one = []
     for r in long_df.itertuples():
         for yr in range(r.start_year, r.end_year + 1):
             one.append({**keys, 'method': f'{METHOD}Bins_{tag}', 'bin_idx': yr - 1950, 'start_year': yr,
                         'end_year': yr, 'bin_size': 1, 'basin': r.basin, 'mean_storms': r.mean_storms,
                         'int_storms': r.int_storms, 'mae': r.mae})
+    if per_basin:
+        for r in y[y.basin == 'GL'].itertuples():
+            v = float(r.scaled_basin)
+            one.append({**keys, 'method': f'{METHOD}Bins_{tag}', 'bin_idx': int(r.year) - 1950,
+                        'start_year': int(r.year), 'end_year': int(r.year), 'bin_size': 1, 'basin': 'GL',
+                        'mean_storms': round(v, 3), 'int_storms': int(round(v)), 'mae': 0.0})
     one_df = pd.DataFrame(one).sort_values(['start_year', 'basin']).reset_index(drop=True)
+    n_basins = one_df.groupby('start_year').basin.nunique()
+    if not (n_basins == n_basins.max()).all() or len(n_basins) != y1 - y0 + 1:
+        raise RuntimeError('one-year layout does not have every basin in every year')
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     write_new(long_df, args.out_dir / f'era5_te_bayespoisson_bins_{tag}.csv')
-    write_new(to_wide(long_df, list(keys)), args.out_dir / f'era5_te_bayespoisson_bins_wide_{tag}.csv')
+    if not per_basin:
+        write_new(to_wide(long_df, list(keys)), args.out_dir / f'era5_te_bayespoisson_bins_wide_{tag}.csv')
     write_new(one_df, args.out_dir / f'era5_te_bayespoisson_time_bins_1yr_{tag}.csv')
     write_new(to_wide(one_df, list(keys)), args.out_dir / f'era5_te_bayespoisson_time_bins_wide_1yr_{tag}.csv')
 
