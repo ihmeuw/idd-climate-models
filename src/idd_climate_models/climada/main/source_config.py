@@ -30,6 +30,10 @@ suffix (stage1_v3_era5_fix, stage3_v3_admin0_era5_fix).
          0.25 degree draw table.
          ERA5_VARIANT=deg0p25_v4_yearly: the same with yearly scaled counts instead of BayesPoisson bins:
          output roots stage1_era5_v4_yearly, stage3_era5_v4_yearly_admin0, ...
+         ERA5_VARIANT=deg0p25_v4_ts3: PRODUCTION ERA5 run paired with CMIP6 v4_ts3 (2026-12-20): 1985-2025, the
+         v4_ts3 method (floor-then-multiply bins, TS3 = TS2 x ERA5's own M2, fractional counts;
+         storm_counts/era5_v4_ts3); tc_risk run in scratch era5_v4_ts3, 5-year inputs combined with
+         --fractional --axisymmetric_wind so stage 1 can run ER11; output roots stage1_era5_v4_ts3, ...
 
   cmip6 with CMIP6_VARIANT=fixbins_10draw: 10-draw CMIP6 test run (branch feature/mfiking/cmip6_10draw_bins_test,
          2026-11-24) on the time bins with the three proposed fixes (00_create_cmip6_time_bins.py --fixed);
@@ -95,6 +99,11 @@ if IS_ERA5:
         # for year-by-year comparison with IBTrACS; same tracks setup, draw table and environment fields as v4
         "deg0p25_v4_yearly": ("era5_tc_risk_run_v4_yearly_deg0p25", "era5_v4_yearly", "",
                               "storm_draw_table_era5_deg0p25.csv"),
+        # PRODUCTION ERA5 (pairs with CMIP6 v4_ts3, 2026-12-20): 0.25 degree tracks, 1985-2025, the CMIP6 v4_ts3 method
+        # (floor-then-multiply bins, TS3 = TS2 x ERA5's own M2, fractional counts; team storm_counts/era5_v4_ts3).
+        # 5-year inputs from 07_combine_era5_yearly_to_5yr.py --fractional --axisymmetric_wind (ER11 wind field).
+        # Outputs stage1_era5_v4_ts3, stage3_era5_v4_ts3_admin0, ...
+        "deg0p25_v4_ts3": ("era5_v4_ts3", "era5_v4_ts3", "", "storm_draw_table_era5_deg0p25.csv"),
     }
     if ERA5_VARIANT not in _ERA5_VARIANTS:
         raise ValueError(f"ERA5_VARIANT must be one of {sorted(_ERA5_VARIANTS)}, got {ERA5_VARIANT!r}")
@@ -141,6 +150,9 @@ TASKS_CSV = INPUT_ROOT / "level_4_task_assignments.csv"
 # Stage 1 reads tc_risk's axisymmetric wind (v_trks) from them for the ER11 wind field. ERA5's CLIMADA inputs are
 # 5-year files built from tc_risk's yearly runs, so there is no file-for-file match: None.
 TC_RISK_OUTPUT_ROOT = None if IS_ERA5 else INPUT_ROOT.parents[2] / "tc_risk" / "output" / INPUT_ROOT.name
+# ERA5 inputs that carry tc_risk's axisymmetric wind in the file itself ("axisymmetric_wind", added by
+# 07_combine_era5_yearly_to_5yr.py --axisymmetric_wind), so stage 1 can run ER11 without TC_RISK_OUTPUT_ROOT.
+AXISYMMETRIC_WIND_IN_INPUT = IS_ERA5 and ERA5_VARIANT in ("deg0p25_v4_ts3",)
 
 
 def out(stage: str, admin_level: int | str | None = None) -> Path:

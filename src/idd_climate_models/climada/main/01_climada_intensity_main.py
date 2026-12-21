@@ -100,7 +100,7 @@ def tc_risk_draw_has_no_storms(
     return not nc_file.exists() and (folder / f".nc_draw_{draw:04d}.complete").exists()
 
 
-def use_axisymmetric_wind(ds_all: xr.Dataset, raw_file: Path) -> xr.Dataset:
+def use_axisymmetric_wind(ds_all: xr.Dataset, raw_file: Path | None) -> xr.Dataset:
     """
     Replace max_sustained_wind (tc_risk's vmax_trks: axisymmetric wind plus the storm's forward motion,
     tc_wind.axi_to_max_wind) with tc_risk's axisymmetric wind v_trks (m/s, same "kn" label) from tc_risk's own
@@ -109,7 +109,18 @@ def use_axisymmetric_wind(ds_all: xr.Dataset, raw_file: Path) -> xr.Dataset:
 
     The CLIMADA input file keeps tc_risk's valid storms, labelled by their tc_risk index (n_trk), on tc_risk's time
     axis; the stored max wind must equal tc_risk's vmax_trks for those storms, else the files do not match.
+
+    Input files that already carry the wind as "axisymmetric_wind" (ERA5 5-year files from
+    07_combine_era5_yearly_to_5yr.py --axisymmetric_wind, which made the same check per one-year file) use it
+    directly; raw_file is then not read and may be None.
     """
+    if "axisymmetric_wind" in ds_all:
+        v_axi = ds_all["axisymmetric_wind"]
+        if v_axi.dims != ds_all["max_sustained_wind"].dims:
+            raise ValueError("axisymmetric_wind in the CLIMADA input file is not on the max wind's dimensions")
+        return ds_all.assign(max_sustained_wind=(v_axi.dims, v_axi.values)).drop_vars("axisymmetric_wind")
+    if raw_file is None:
+        raise ValueError("the CLIMADA input file has no axisymmetric_wind and no tc_risk track file was given")
     if not raw_file.exists():
         raise FileNotFoundError(f"tc_risk track file not found (needed for the ER11 wind field): {raw_file}")
     with xr.open_dataset(raw_file) as raw:
@@ -1793,7 +1804,10 @@ def process_single_draw(draw_info) -> list[int]:
 
         # ER11 profile from tc_risk's axisymmetric wind (after the pressure fit, which uses the max wind).
         if WINDFIELD_MODEL == "ER11":
-            ds_all = use_axisymmetric_wind(ds_all, src.TC_RISK_OUTPUT_ROOT / nc_file.relative_to(ROOT_PATH))
+            ds_all = use_axisymmetric_wind(
+                ds_all,
+                None if src.TC_RISK_OUTPUT_ROOT is None else src.TC_RISK_OUTPUT_ROOT / nc_file.relative_to(ROOT_PATH),
+            )
 
         storm_indices = get_storm_indices(ds_all)
 

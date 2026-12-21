@@ -291,6 +291,33 @@ class TestAxisymmetricWind(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             stage1.use_axisymmetric_wind(self.ds, self.tmp / "missing.nc")
 
+    def test_uses_wind_carried_in_the_input_file(self):
+        # ERA5 5-year inputs (07_combine_era5_yearly_to_5yr.py --axisymmetric_wind) carry v_trks themselves.
+        carried = self.raw.v_trks.values[[0, 2, 3]]
+        ds = self.ds.assign(axisymmetric_wind=(("n_trk", "time"), carried))
+        out = stage1.use_axisymmetric_wind(ds, None)
+        np.testing.assert_array_equal(out.max_sustained_wind.values, carried)
+        self.assertNotIn("axisymmetric_wind", out)
+        # The carried wind wins over a tc_risk file, which is then not read.
+        out = stage1.use_axisymmetric_wind(ds, self.tmp / "missing.nc")
+        np.testing.assert_array_equal(out.max_sustained_wind.values, carried)
+
+    def test_no_carried_wind_and_no_file_raises(self):
+        with self.assertRaises(ValueError):
+            stage1.use_axisymmetric_wind(self.ds, None)
+
+    def test_er11_allowed_for_inputs_that_carry_the_wind(self):
+        import argparse
+        import stage1_run_config as rc
+        parser = argparse.ArgumentParser()
+        with mock.patch.object(parser, "error", side_effect=SystemExit) as err, \
+                mock.patch.object(rc.src, "TC_RISK_OUTPUT_ROOT", None), \
+                mock.patch.object(rc.src, "AXISYMMETRIC_WIND_IN_INPUT", True):
+            rc.check_run_options(parser, argparse.Namespace(convert_wind_to_knots=True))
+            err.assert_not_called()
+            with self.assertRaises(SystemExit):
+                rc.check_run_options(parser, argparse.Namespace(convert_wind_to_knots=False))
+
     def test_er11_needs_knots_and_tc_risk_files(self):
         import argparse
         import stage1_run_config as rc

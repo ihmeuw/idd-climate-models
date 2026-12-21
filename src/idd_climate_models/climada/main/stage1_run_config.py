@@ -68,10 +68,11 @@ def check_run_options(parser: argparse.ArgumentParser, args: argparse.Namespace)
             "the ER11 wind field uses the tracks' max wind, stored in m/s under a 'kn' label: "
             "pass --convert_wind_to_knots"
         )
-    if WINDFIELD_MODEL == "ER11" and src.TC_RISK_OUTPUT_ROOT is None:
+    if WINDFIELD_MODEL == "ER11" and src.TC_RISK_OUTPUT_ROOT is None and not src.AXISYMMETRIC_WIND_IN_INPUT:
         parser.error(
             "the ER11 wind field uses tc_risk's axisymmetric wind from tc_risk's own track files, and this source's "
-            "CLIMADA inputs (ERA5: 5-year files from yearly tc_risk runs) do not match them file for file"
+            "CLIMADA inputs (ERA5: 5-year files from yearly tc_risk runs) do not match them file for file; "
+            "ERA5_VARIANT=deg0p25_v4_ts3 carries the wind in its inputs"
         )
 
 

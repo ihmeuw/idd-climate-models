@@ -14,9 +14,14 @@ D=/mnt/share/homes/mfiking/github_repos/idd-climate-models/src/idd_climate_model
 PY=/mnt/share/code/mfiking/miniconda3/envs/climada_env/bin/python
 export PYTHONUNBUFFERED=1
 echo "combine on $(hostname) $(date); run root ${RUN_ROOT:?set RUN_ROOT}"
-# Optional: COUNTS=<wide one-year count table> (default all-agency IBTrACS), FIRST_YEAR / LAST_YEAR (5-year periods inside)
+# Optional: COUNTS=<wide one-year count table> (default all-agency IBTrACS), FIRST_YEAR / LAST_YEAR (5-year periods inside),
+# VARIANT=<tc_risk variant folder> (default deg1p0), FRACTIONAL=1 (runs with fractional storm counts),
+# AXISYMMETRIC_WIND=1 (carry tc_risk's v_trks for CLIMADA's ER11 wind field)
 EXTRA=()
 [ -n "${COUNTS:-}" ] && EXTRA+=(--counts "$COUNTS")
 [ -n "${FIRST_YEAR:-}" ] && EXTRA+=(--first_year "$FIRST_YEAR")
 [ -n "${LAST_YEAR:-}" ] && EXTRA+=(--last_year "$LAST_YEAR")
+[ -n "${VARIANT:-}" ] && EXTRA+=(--variant "$VARIANT")
+[ "${FRACTIONAL:-}" = 1 ] && EXTRA+=(--fractional)
+[ "${AXISYMMETRIC_WIND:-}" = 1 ] && EXTRA+=(--axisymmetric_wind)
 $PY $D/07_combine_era5_yearly_to_5yr.py --run_root "$RUN_ROOT" --workers 8 ${EXTRA[@]+"${EXTRA[@]}"}
