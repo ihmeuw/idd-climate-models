@@ -34,6 +34,11 @@ suffix (stage1_v3_era5_fix, stage3_v3_admin0_era5_fix).
          v4_ts3 method (floor-then-multiply bins, TS3 = TS2 x ERA5's own M2, fractional counts;
          storm_counts/era5_v4_ts3); tc_risk run in scratch era5_v4_ts3, 5-year inputs combined with
          --fractional --axisymmetric_wind so stage 1 can run ER11; output roots stage1_era5_v4_ts3, ...
+         SUPERSEDED 2026-12-21 (run stopped, outputs deleted): its ERA5 wind statistics missed upstream tc_risk
+         fix a540a1e (12-hourly winds not averaged to daily).
+         ERA5_VARIANT=deg0p25_v4_ts3_fix: the same run redone with that fix (2026-12-21): environment fields, ERA5's
+         M2, TS3 (storm_counts/era5_v4_ts3_fix) and tc_risk all rebuilt; run root tropical-storms/era5_v4_ts3_fix (team);
+         output roots stage1_era5_v4_ts3_fix, ...
 
   cmip6 with CMIP6_VARIANT=fixbins_10draw: 10-draw CMIP6 test run (branch feature/mfiking/cmip6_10draw_bins_test,
          2026-11-24) on the time bins with the three proposed fixes (00_create_cmip6_time_bins.py --fixed);
@@ -104,13 +109,18 @@ if IS_ERA5:
         # 5-year inputs from 07_combine_era5_yearly_to_5yr.py --fractional --axisymmetric_wind (ER11 wind field).
         # Outputs stage1_era5_v4_ts3, stage3_era5_v4_ts3_admin0, ...
         "deg0p25_v4_ts3": ("era5_v4_ts3", "era5_v4_ts3", "", "storm_draw_table_era5_deg0p25.csv"),
+        # PRODUCTION ERA5 from 2026-12-21: deg0p25_v4_ts3 redone with tc_risk's daily wind averaging fix (upstream a540a1e);
+        # team storm_counts/era5_v4_ts3_fix. Run root on the team drive (tropical-storms/era5_v4_ts3_fix), not scratch.
+        # Outputs stage1_era5_v4_ts3_fix, ...
+        "deg0p25_v4_ts3_fix": (str(MODEL_ROOT / "era5_v4_ts3_fix"), "era5_v4_ts3_fix", "",
+                               "storm_draw_table_era5_deg0p25.csv"),
     }
     if ERA5_VARIANT not in _ERA5_VARIANTS:
         raise ValueError(f"ERA5_VARIANT must be one of {sorted(_ERA5_VARIANTS)}, got {ERA5_VARIANT!r}")
     _run_folder, TAG, _SUFFIX, _draw_table = _ERA5_VARIANTS[ERA5_VARIANT]
-    INPUT_ROOT = Path(os.environ.get(
-        "ERA5_CLIMADA_INPUT_ROOT",
-        f"/mnt/share/scratch/users/mfiking/{_run_folder}/climada_5yr/input/era5"))
+    # Run folder: a name under the user's scratch, or an absolute path (team runs)
+    _run_root = Path(_run_folder) if _run_folder.startswith("/") else Path("/mnt/share/scratch/users/mfiking") / _run_folder
+    INPUT_ROOT = Path(os.environ.get("ERA5_CLIMADA_INPUT_ROOT", str(_run_root / "climada_5yr" / "input" / "era5")))
     STORM_DRAW_TABLE_PATH = MODEL_ROOT / _draw_table
     POP_TOTALS_PATH = MODEL_ROOT / "fhs_population_2023_all_years_1950_2100.parquet"
     BASELINE_BATCH_YEAR = None
@@ -152,7 +162,7 @@ TASKS_CSV = INPUT_ROOT / "level_4_task_assignments.csv"
 TC_RISK_OUTPUT_ROOT = None if IS_ERA5 else INPUT_ROOT.parents[2] / "tc_risk" / "output" / INPUT_ROOT.name
 # ERA5 inputs that carry tc_risk's axisymmetric wind in the file itself ("axisymmetric_wind", added by
 # 07_combine_era5_yearly_to_5yr.py --axisymmetric_wind), so stage 1 can run ER11 without TC_RISK_OUTPUT_ROOT.
-AXISYMMETRIC_WIND_IN_INPUT = IS_ERA5 and ERA5_VARIANT in ("deg0p25_v4_ts3",)
+AXISYMMETRIC_WIND_IN_INPUT = IS_ERA5 and ERA5_VARIANT in ("deg0p25_v4_ts3", "deg0p25_v4_ts3_fix")
 
 
 def out(stage: str, admin_level: int | str | None = None) -> Path:

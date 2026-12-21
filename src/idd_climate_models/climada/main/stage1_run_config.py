@@ -72,7 +72,7 @@ def check_run_options(parser: argparse.ArgumentParser, args: argparse.Namespace)
         parser.error(
             "the ER11 wind field uses tc_risk's axisymmetric wind from tc_risk's own track files, and this source's "
             "CLIMADA inputs (ERA5: 5-year files from yearly tc_risk runs) do not match them file for file; "
-            "ERA5_VARIANT=deg0p25_v4_ts3 carries the wind in its inputs"
+            "ERA5_VARIANT=deg0p25_v4_ts3_fix carries the wind in its inputs"
         )
 
 
