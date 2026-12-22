@@ -21,7 +21,11 @@ forward speed first (as CLIMADA's H10 does) and CLIMADA adds it back once. ER11 
 theirs.
 
 Optional, for reruns kept apart from the main outputs:
-  IBTRACS_OUTPUT_ROOT  folder holding the stage folders (default .../tropical-storms/climada/output)
+  IBTRACS_OUTPUT_ROOT  folder holding the stage folders (default .../tropical-storms/climada/output/ibtracs/<VARIANT_LABEL>)
+
+Output layout (22 Dec 2026): one folder per run, climada/output/ibtracs/<VARIANT_LABEL>/<stage folders>, e.g.
+climada/output/ibtracs/official_filled_er11/ibtracs_official_filled_er11_stage1. Stage folder names are unchanged. Runs
+before 22 Dec sat directly in climada/output (superseded ones were moved to climada/output/_superseded/ibtracs/).
   IBTRACS_TASKS_CSV    csv with columns year,basin; launchers only submit tasks for those basin-years
 """
 import os
@@ -36,8 +40,6 @@ if IBTRACS_VARIANT not in ("official", "all_agencies"):
 IS_ALL = IBTRACS_VARIANT == "all_agencies"
 
 MODEL_ROOT = Path("/mnt/team/rapidresponse/pub/tropical-storms")
-_OUTPUT_ROOT_ENV = os.environ.get("IBTRACS_OUTPUT_ROOT")
-OUTPUT_ROOT = Path(_OUTPUT_ROOT_ENV) if _OUTPUT_ROOT_ENV else MODEL_ROOT / "climada" / "output"
 TASKS_CSV = os.environ.get("IBTRACS_TASKS_CSV")
 
 # Folder level under each stage root: <stage root>/ibtracs/<VARIANT_LABEL>/historical/...
@@ -50,6 +52,9 @@ SOURCE_ID = "ibtracs"
 WINDFIELD_MODEL = "ER11"
 _WF = "" if WINDFIELD_MODEL == "H08" else f"_{WINDFIELD_MODEL.lower()}"
 VARIANT_LABEL = ("official_filled" if IBTRACS_VARIANT == "official" else IBTRACS_VARIANT) + _WF
+# One folder per run: <climada output>/ibtracs/<VARIANT_LABEL>/<stage folders>
+_OUTPUT_ROOT_ENV = os.environ.get("IBTRACS_OUTPUT_ROOT")
+OUTPUT_ROOT = Path(_OUTPUT_ROOT_ENV) if _OUTPUT_ROOT_ENV else MODEL_ROOT / "climada" / "output" / SOURCE_ID / VARIANT_LABEL
 EXPERIMENT_ID = "historical"
 
 YEARS = list(range(1950, 2026)) if IS_ALL else list(range(1970, 2026))
@@ -73,7 +78,8 @@ _PREFIX = ("ibtracs_all" if IS_ALL else "ibtracs_official_filled") + _WF   # ear
 
 
 def stage_root(name: str) -> Path:
-    """Output folder for a stage, e.g. stage_root('stage1') -> .../climada/output/ibtracs_all_stage1"""
+    """Output folder for a stage, e.g. stage_root('stage1') ->
+    .../climada/output/ibtracs/official_filled_er11/ibtracs_official_filled_er11_stage1"""
     return OUTPUT_ROOT / f"{_PREFIX}_{name}"
 
 
