@@ -20,6 +20,10 @@
 #SBATCH -t 14-00:00:00
 #SBATCH -o /mnt/share/scratch/users/%u/climada_chain_%j.log
 set -uo pipefail
+# Outputs go to shared team folders: make new files and folders group-writable (files 664, folders 775). Jobmon
+# submits its tasks with this job's environment and Slurm sets each task's umask from SLURM_UMASK, so export it too.
+umask 002
+export SLURM_UMASK=0002
 D=/mnt/share/homes/mfiking/github_repos/idd-climate-models/src/idd_climate_models/climada/main
 # Launchers start tasks with `python`; it must be climada_env's.
 export PATH=/mnt/share/code/mfiking/miniconda3/envs/climada_env/bin:$PATH
