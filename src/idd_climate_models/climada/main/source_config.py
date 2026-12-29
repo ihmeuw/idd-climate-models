@@ -154,6 +154,16 @@ else:
     # v3 task commands stay exactly as before (no CMIP6_VARIANT), so its jobmon resumes still match
     PYTHON = "python" if CMIP6_VARIANT == "v3" else f"env CMIP6_VARIANT={CMIP6_VARIANT} python"
 
+# Production runs keep their stage folders in one folder per source and run, climada/output/<source>/<run>/ (stage
+# folder names unchanged; moved there 29 Dec 2026). Older runs keep their stage folders directly under climada/output.
+_RUN_OUTPUT_DIRS = {
+    ("era5", "deg0p25_v4_ts3_fix"): "era5/era5_v4_ts3_fix",
+    ("cmip6", "v4_ts3"): "cmip6/cmip6_v4_ts3",
+}
+_run_output_dir = _RUN_OUTPUT_DIRS.get((CLIMADA_SOURCE, ERA5_VARIANT if IS_ERA5 else CMIP6_VARIANT))
+if _run_output_dir:
+    OUTPUT_ROOT = OUTPUT_ROOT / _run_output_dir
+
 TASKS_CSV = INPUT_ROOT / "level_4_task_assignments.csv"
 
 # tc_risk's own track files, with the same names as the CLIMADA input files, under <run root>/tc_risk/output/cmip6.
@@ -168,14 +178,16 @@ AXISYMMETRIC_WIND_IN_INPUT = IS_ERA5 and ERA5_VARIANT in ("deg0p25_v4_ts3", "deg
 def out(stage: str, admin_level: int | str | None = None) -> Path:
     """Output root for a stage, the run's tag in the version's place:
     out("stage1") -> stage1_v3 (cmip6), stage1_era5_v4 (era5 v4);
-    out("stage3", 0) -> stage3_v3_admin0, stage3_era5_v4_admin0; finished ERA5 test runs: stage3_v3_admin0_era5_fix."""
+    out("stage3", 0) -> stage3_v3_admin0, stage3_era5_v4_admin0; finished ERA5 test runs: stage3_v3_admin0_era5_fix.
+    Production runs sit in their run folder: era5/era5_v4_ts3_fix/stage1_era5_v4_ts3_fix, cmip6/cmip6_v4_ts3/stage1_cmip6_v4_ts3."""
     admin = "" if admin_level is None else f"_admin{admin_level}"
     return OUTPUT_ROOT / f"{stage}_{TAG}{admin}{_SUFFIX}"
 
 
 def out_file(stem: str, ext: str) -> Path:
     """Output file in the output folder: out_file("storm_draw_admin0_count", ".parquet") ->
-    storm_draw_admin0_count_v3.parquet (cmip6), storm_draw_admin0_count_era5_v4.parquet (era5 v4)."""
+    storm_draw_admin0_count_v3.parquet (cmip6), storm_draw_admin0_count_era5_v4.parquet (era5 v4); in the run folder
+    for production runs (cmip6/cmip6_v4_ts3/storm_draw_admin0_count_cmip6_v4_ts3.parquet)."""
     return OUTPUT_ROOT / f"{stem}_{TAG}{_SUFFIX}{ext}"
 
 
